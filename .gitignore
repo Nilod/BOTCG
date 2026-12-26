@@ -1,10 +1,10 @@
-# Dépendances Node
+# Dépendances Node (ne jamais pousser sur GitHub)
 node_modules/
 .pnp
 .pnp.js
 
-# Build de production Vite / TypeScript
-dist/
+# Note : dist/ est volontairement conservé (non ignoré) pour permettre
+# l'hébergement statique direct du build de production PWA.
 dist-ssr/
 *.tsbuildinfo
 
@@ -36,7 +36,7 @@ lerna-debug.log*
 .DS_Store
 Thumbs.db
 
-# Caches & Tests
+# Caches & Fichiers temporaires
 .cache/
 .vite/
 coverage/

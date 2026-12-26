@@ -31,13 +31,25 @@ npm run dev
 
 Vite affiche une adresse réseau locale (`http://192.168.x.x:5173`) accessible depuis tous les téléphones connectés au même WiFi.
 
-## Déployer gratuitement (GitHub Pages, Netlify, Cloudflare Pages)
+## Déployer gratuitement sur GitHub Pages, Netlify ou Cloudflare Pages
+
+### Option 1 : GitHub Pages (automatique à chaque `git push`)
+
+Le workflow GitHub Actions [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml) est déjà configuré pour compiler et publier l'application automatiquement (même avec `dist/` et `node_modules/` ignorés dans `.gitignore`) :
+
+1. Pousse le dépôt sur GitHub (`git commit` puis `git push -u origin main`).
+2. Sur GitHub, ouvre **Settings → Pages**.
+3. Dans **Build and deployment → Source**, sélectionne **GitHub Actions**.
+
+À chaque push sur `main`, GitHub compile `dist/` et déploie automatiquement la PWA sur `https://<ton-pseudo>.github.io/<nom-du-repo>/`.
+
+### Option 2 : Dépôt manuel du dossier `dist/` (Netlify Drop, Cloudflare Pages)
 
 ```bash
 npm run build
 ```
 
-Le dossier `dist/` généré contient uniquement des fichiers statiques avec chemins relatifs (`base: './'`) : déposez-le tel quel sur **Netlify Drop**, **GitHub Pages** ou **Cloudflare Pages**.
+Le dossier `dist/` généré sur ton disque contient tous les fichiers statiques avec chemins relatifs (`base: './'`) et peut être glissé-déposé tel quel.
 
 ---
 

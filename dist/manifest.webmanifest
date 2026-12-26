@@ -1,0 +1,20 @@
+{
+  "name": "Grimoire — Blood on the Clocktower",
+  "short_name": "Grimoire BotC",
+  "description": "Application mobile pair-à-pair pour jouer à Blood on the Clocktower sans la boîte du jeu.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d0914",
+  "theme_color": "#0d0914",
+  "lang": "fr-FR",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
