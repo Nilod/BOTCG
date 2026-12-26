@@ -47,7 +47,7 @@ export function getRoleIcon(
   role: RoleDefinition | undefined,
   alignment?: 'good' | 'evil' | null
 ): string {
-  if (!role) return './favicon.svg';
+  if (!role) return './app-icon.png';
   if (alignment === 'good') return role.images.good;
   if (alignment === 'evil') return role.images.evil;
   return role.images.default;

@@ -54,8 +54,8 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
       <div className="max-w-md w-full mx-auto my-auto space-y-6">
         {/* Emblème & Titre */}
         <div className="text-center space-y-2.5 pt-4">
-          <div className="w-20 h-20 mx-auto rounded-3xl bg-[#1a112b] border-2 border-amber-500/60 shadow-2xl flex items-center justify-center p-2">
-            <img src="./favicon.svg" alt="Grimoire" className="w-full h-full object-contain" />
+          <div className="w-24 h-24 mx-auto rounded-3xl bg-[#1a112b] border-2 border-amber-500/60 shadow-2xl flex items-center justify-center p-2">
+            <img src="./app-icon.png" alt="Grimoire" className="w-full h-full object-contain" />
           </div>
           <h1 className="font-serif-gothic text-3xl font-black text-amber-200 tracking-wide">
             Blood on the Clocktower
