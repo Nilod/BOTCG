@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --bg-grimoire: #0d0914;
+    --bg-surface: #171124;
+    --bg-parchment: #f3e6cf;
+    --gold-primary: #d4a853;
+    --gold-dim: #8c6a2b;
+    --crimson: #b91c1c;
+    --good-blue: #2563eb;
+  }
+
+  html,
+  body {
+    background-color: #0d0914;
+    color: #f2eadf;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+}
+
+.font-serif-gothic {
+  font-family: Georgia, "Times New Roman", Cambria, serif;
+  letter-spacing: 0.02em;
+}
+
+/* Jeton parchemin authentique inspiré des jetons feutrine du Grimoire */
+.token-parchment {
+  background: radial-gradient(circle at 38% 32%, #fbf4e4 0%, #ead7b7 62%, #ccb084 100%);
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.65),
+    inset 0 1px 2px rgba(255, 255, 255, 0.65),
+    inset 0 -3px 6px rgba(82, 54, 18, 0.45);
+}
+
+.token-parchment-dead {
+  background: radial-gradient(circle at 38% 32%, #6d6675 0%, #3c3645 68%, #221d28 100%);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.75),
+    inset 0 0 8px rgba(0, 0, 0, 0.7);
+}
+
+/* Fond subtil velours violet du Grimoire */
+.grimoire-velvet {
+  background:
+    radial-gradient(circle at 50% 45%, rgba(74, 34, 110, 0.28) 0%, rgba(18, 12, 30, 0.92) 72%),
+    linear-gradient(180deg, #160f24 0%, #0d0914 100%);
+}
+
+/* Barre de navigation basse mobile avec gestion encoche iPhone / Android */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
