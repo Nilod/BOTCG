@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.grimoire.clocktower.host'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.grimoire.clocktower.host"
+        minSdk 26
+        targetSdk 34
+        versionCode 10300
+        versionName "1.3.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+tasks.register('syncWebDist', Copy) {
+    description = 'Copie le build statique dist/ de la PWA dans les assets Android'
+    from('../../dist')
+    into('src/main/assets/web')
+}
+
+tasks.named('preBuild') {
+    dependsOn('syncWebDist')
+}

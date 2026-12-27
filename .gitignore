@@ -42,3 +42,12 @@ Thumbs.db
 coverage/
 tmp/
 temp/
+
+# Build Android local (les sources android-host/ sont versionnées, pas les caches binaires)
+android-host/.gradle/
+android-host/build/
+android-host/app/build/
+android-host/local.properties
+android-host/app/src/main/assets/web/
+*.apk
+

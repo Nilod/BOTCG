@@ -53,6 +53,23 @@ Le dossier `dist/` généré sur ton disque contient tous les fichiers statiques
 
 ---
 
+## Application Android Conteur — Mode 100 % Hors-Ligne (sans Internet)
+
+Le dossier [`android-host/`](./android-host) contient une application Android native dédiée au **Conteur (hôte)** qui embarque le build statique `dist/` ainsi qu'un serveur HTTP + WebSocket local (`0.0.0.0:8080`) maintenu actif par un service Android de premier plan (*Foreground Service* + *WakeLock Wi-Fi*).
+
+### Comment jouer 100 % hors-ligne (sans données mobiles ni Internet)
+1. **Seul le Conteur** installe l'APK `grimoire-conteur-offline.apk` sur son téléphone Android.
+2. Le Conteur active son **Point d'accès Wi-Fi / Partage de connexion** (même en mode sans données mobiles / zone blanche) ou se connecte à un routeur Wi-Fi local.
+3. Les joueurs **n'installent rien** : ils se connectent au Wi-Fi du Conteur et scannent le **QR code** affiché sur l'écran du Conteur (`http://<IP_HOTE>:8080/?join=<CODE>`). Leur navigateur (iOS ou Android) charge instantanément toute l'interface web depuis le téléphone du Conteur.
+
+### Recompiler l'APK Android après une modification web
+```bash
+npm run build:android
+```
+Cette commande recompile `dist/`, synchronise automatiquement `dist/` dans `android-host/app/src/main/assets/web/`, et génère l'APK installable `grimoire-conteur-offline.apk` à la racine du projet.
+
+---
+
 ## Ajouter un nouveau scénario plus tard (ex. *Bad Moon Rising*, *Sects & Violets*)
 
 L'application est structurée autour d'un registre de scénarios découplé de l'interface :

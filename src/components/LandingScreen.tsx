@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { BookOpen, Crown, LogIn, RotateCcw, Users, X } from 'lucide-react';
+import { BookOpen, Crown, LogIn, RotateCcw, Users, Wifi, X } from 'lucide-react';
 import { DEFAULT_SCENARIO_ID, getScenarioById } from '../scenarios/registry';
+import { isAndroidHostWebView, isLocalOfflineServerMode } from '../services/localServerBridge';
 import { APP_VERSION } from '../version';
 import { RulesReferenceView } from './shared/RulesReferenceView';
 
@@ -61,10 +62,31 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
           <h1 className="font-serif-gothic text-3xl font-black text-amber-200 tracking-wide">
             Blood on the Clocktower
           </h1>
+          {isAndroidHostWebView() ? (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-950/90 border border-emerald-400/50 text-[11px] font-bold text-emerald-300">
+              <Wifi className="w-3.5 h-3.5" />
+              Hôte Android Hors-Ligne (Serveur Wi-Fi local actif)
+            </div>
+          ) : isLocalOfflineServerMode() ? (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-950/90 border border-emerald-400/50 text-[11px] font-bold text-emerald-300">
+              <Wifi className="w-3.5 h-3.5" />
+              Connecté au serveur Wi-Fi local du Conteur (Hors-Ligne)
+            </div>
+          ) : null}
           <p className="text-xs text-stone-300 max-w-xs mx-auto leading-relaxed">
-            Grimoire mobile pair-à-pair sans boîte de jeu. Un téléphone héberge la partie en tant
-            que <strong className="text-amber-300">Conteur</strong>, les autres joueurs rejoignent
-            avec le code salon.
+            {isAndroidHostWebView() ? (
+              <>
+                Mode <strong className="text-emerald-300">100 % hors-ligne</strong> : activez votre
+                partage de connexion Wi-Fi (sans données mobiles), créez la partie et faites scanner
+                le QR code aux joueurs.
+              </>
+            ) : (
+              <>
+                Grimoire mobile sans boîte de jeu. Un téléphone héberge la partie en tant que{' '}
+                <strong className="text-amber-300">Conteur</strong>, les autres joueurs rejoignent
+                avec le code salon.
+              </>
+            )}
           </p>
         </div>
 
