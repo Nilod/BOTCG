@@ -190,6 +190,8 @@ export class HostPeerServer {
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.handleWakeUp);
+      window.addEventListener('pageshow', this.handleWakeUp);
+      window.addEventListener('focus', this.handleWakeUp);
     }
   }
 
@@ -467,6 +469,8 @@ export class HostPeerServer {
     }
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this.handleWakeUp);
+      window.removeEventListener('pageshow', this.handleWakeUp);
+      window.removeEventListener('focus', this.handleWakeUp);
     }
     for (const conn of this.connectionsByPlayerId.values()) {
       try {
@@ -638,6 +642,8 @@ export class PlayerPeerClient {
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.handleWakeUp);
+      window.addEventListener('pageshow', this.handleWakeUp);
+      window.addEventListener('focus', this.handleWakeUp);
     }
   }
 
@@ -750,7 +756,11 @@ export class PlayerPeerClient {
       peer.on('open', () => {
         if (this.destroyed || this.peer !== peer) return;
         const hostPeerId = roomCodeToPeerId(this.roomCode);
-        const conn = peer.connect(hostPeerId, { reliable: true });
+        // serialization: 'json' évite les incompatibilités binaires Firefox <-> Chrome sur RTCDataChannel
+        const conn = peer.connect(hostPeerId, {
+          reliable: true,
+          serialization: 'json',
+        });
         this.conn = conn;
 
         // Timeout si ICE WebRTC est bloqué par le CGNAT 4G / partage de connexion
@@ -882,6 +892,8 @@ export class PlayerPeerClient {
     }
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this.handleWakeUp);
+      window.removeEventListener('pageshow', this.handleWakeUp);
+      window.removeEventListener('focus', this.handleWakeUp);
     }
     if (this.conn) {
       try {
