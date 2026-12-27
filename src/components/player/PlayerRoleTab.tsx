@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Eye,
   EyeOff,
+  Flame,
   HelpCircle,
   Moon,
   ShieldQuestion,
@@ -224,6 +225,56 @@ export const PlayerRoleTab: React.FC<PlayerRoleTabProps> = ({
                   <li key={idx}>{note}</li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {/* Bluffs hors-jeu proposés par le Conteur (visibles uniquement par le Démon) */}
+          {view.me.demonBluffRoleIds && view.me.demonBluffRoleIds.length > 0 && (
+            <div className="p-3.5 rounded-2xl bg-red-950/40 border border-red-500/45 space-y-2.5 text-xs">
+              <div>
+                <div className="font-serif-gothic font-bold text-sm text-red-200 flex items-center gap-1.5">
+                  <Flame className="w-4 h-4 text-red-400 shrink-0" />
+                  Vos Bluffs hors-jeu ({view.me.demonBluffRoleIds.length})
+                </div>
+                <p className="text-[11px] text-stone-300 mt-0.5">
+                  Ces personnages bons ne sont pas en jeu : vous pouvez bluffer l’un d’eux en toute
+                  sécurité.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                {view.me.demonBluffRoleIds.map((bluffId) => {
+                  const bluffRole = rolesMap[bluffId];
+                  if (!bluffRole) return null;
+                  return (
+                    <div
+                      key={bluffId}
+                      className="flex items-start gap-2.5 p-2.5 rounded-xl bg-black/45 border border-white/10"
+                    >
+                      <div className="w-10 h-10 rounded-full token-parchment shrink-0 flex items-center justify-center">
+                        <img
+                          src={getRoleIcon(bluffRole, 'good')}
+                          alt={bluffRole.name}
+                          className="w-8 h-8 object-contain"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-sky-300 text-xs">
+                            {bluffRole.name}
+                          </span>
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-sky-950/80 text-sky-200 border border-sky-500/30">
+                            {TEAM_LABELS_FR[bluffRole.team].singular}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-stone-300 leading-snug mt-0.5">
+                          {bluffRole.ability}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 

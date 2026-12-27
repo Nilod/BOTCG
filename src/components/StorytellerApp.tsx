@@ -16,6 +16,7 @@ import {
 } from '../types/game';
 import { Alignment, RecommendedPreset, TEAM_LABELS_FR } from '../types/scenario';
 import { getScenarioById, getScenarioRolesMap } from '../scenarios/registry';
+import { APP_VERSION } from '../version';
 import { ConnectionStatus, HostPeerServer } from '../services/peerNetwork';
 import {
   appendLog,
@@ -518,11 +519,27 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
   };
 
   const handleApplyPreset = (preset: RecommendedPreset) => {
+    const unusedTownsfolk = scenario.roles
+      .filter(
+        (r) =>
+          r.team === 'townsfolk' &&
+          !preset.roleIds.includes(r.id) &&
+          r.id !== preset.drunkDisguiseId
+      )
+      .sort(() => Math.random() - 0.5);
+    const unusedOutsiders = scenario.roles
+      .filter((r) => r.team === 'outsider' && !preset.roleIds.includes(r.id))
+      .sort(() => Math.random() - 0.5);
+    const autoBluffs = [
+      ...unusedTownsfolk.slice(0, 2).map((r) => r.id),
+      ...unusedOutsiders.slice(0, 1).map((r) => r.id),
+    ];
+
     setState((prev) => ({
       ...prev,
       selectedRoleIds: [...preset.roleIds],
       drunkDisguiseRoleId: preset.drunkDisguiseId ?? null,
-      demonBluffRoleIds: [],
+      demonBluffRoleIds: autoBluffs,
     }));
   };
 
@@ -1134,14 +1151,19 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onExitToMenu}
-          className="p-1.5 rounded-xl text-stone-400 hover:text-white hover:bg-white/10 text-xs flex items-center gap-1"
-          title="Retour à l'accueil (la partie reste sauvegardée)"
-        >
-          <LogOut className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-mono text-stone-500 select-none">
+            v{APP_VERSION}
+          </span>
+          <button
+            type="button"
+            onClick={onExitToMenu}
+            className="p-1.5 rounded-xl text-stone-400 hover:text-white hover:bg-white/10 text-xs flex items-center gap-1"
+            title="Retour à l'accueil (la partie reste sauvegardée)"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
       </header>
 
       {/* Contenu principal */}

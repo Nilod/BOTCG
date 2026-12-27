@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BookOpen, Crown, LogIn, RotateCcw, Users, X } from 'lucide-react';
 import { DEFAULT_SCENARIO_ID, getScenarioById } from '../scenarios/registry';
+import { APP_VERSION } from '../version';
 import { RulesReferenceView } from './shared/RulesReferenceView';
 
 interface SavedHostSummary {
@@ -219,8 +220,8 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
       </div>
 
       <footer className="text-center text-[10px] text-stone-500 pt-4">
-        Édition incluse : Trouble Brewing • Icônes officielles via Pocket Grimoire / The
-        Pandemonium Institute
+        v{APP_VERSION} • Édition incluse : Trouble Brewing • Icônes officielles via Pocket
+        Grimoire / The Pandemonium Institute
       </footer>
 
       {showRulesModal && (

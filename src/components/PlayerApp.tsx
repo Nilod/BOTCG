@@ -10,6 +10,7 @@ import {
 import { NightInfoCardPayload, PlayerSyncedView } from '../types/game';
 import { DEFAULT_SCENARIO_ID, getScenarioById } from '../scenarios/registry';
 import { ConnectionStatus, PlayerPeerClient } from '../services/peerNetwork';
+import { APP_VERSION } from '../version';
 import { PlayerRoleTab } from './player/PlayerRoleTab';
 import { PlayerTownSquareTab } from './player/PlayerTownSquareTab';
 import { PlayerChatTab } from './chat/PlayerChatTab';
@@ -177,7 +178,10 @@ export const PlayerApp: React.FC<PlayerAppProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          <span className="text-[10px] font-mono text-stone-500 select-none">
+            v{APP_VERSION}
+          </span>
           {status !== 'online' && (
             <button
               type="button"
@@ -198,6 +202,13 @@ export const PlayerApp: React.FC<PlayerAppProps> = ({
           </button>
         </div>
       </header>
+
+      {view?.hostVersion && view.hostVersion !== APP_VERSION && (
+        <div className="bg-amber-950/90 border-b border-amber-500/40 px-3.5 py-1.5 text-center text-[11px] text-amber-200">
+          ⚠️ Version différente du Conteur (vous : v{APP_VERSION}, hôte : v{view.hostVersion}) —
+          rafraîchissez la page.
+        </div>
+      )}
 
       {/* Contenu principal */}
       <main className="flex-1 max-w-xl w-full mx-auto px-3.5 pt-3.5 pb-20">

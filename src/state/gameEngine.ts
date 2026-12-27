@@ -15,6 +15,7 @@ import {
   getScenarioById,
   getScenarioRolesMap,
 } from '../scenarios/registry';
+import { APP_VERSION } from '../version';
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -128,7 +129,11 @@ export function buildPlayerSyncedView(
     (m) => m.threadPlayerId === targetPlayerId || m.threadPlayerId === 'all'
   );
 
+  const isDemonPerspective =
+    host.rolesDistributed && perceivedRole?.team === 'demon';
+
   const view: PlayerSyncedView = {
+    hostVersion: APP_VERSION,
     roomCode: host.roomCode,
     scenarioId: host.scenarioId,
     phase: host.phase,
@@ -142,6 +147,10 @@ export function buildPlayerSyncedView(
       isTraveller: me.isTraveller,
       roleId: perceivedRoleId,
       alignment: perceivedAlignment,
+      demonBluffRoleIds:
+        isDemonPerspective && host.demonBluffRoleIds.length > 0
+          ? host.demonBluffRoleIds
+          : undefined,
     },
     seats,
     rolesDistributed: host.rolesDistributed,

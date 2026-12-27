@@ -148,6 +148,7 @@ export interface PublicPlayerSeat {
 
 /** État filtré envoyé individuellement à chaque joueur (zéro fuite d'info sur les autres rôles ou sur l'Ivrogne !) */
 export interface PlayerSyncedView {
+  hostVersion?: string;
   roomCode: string;
   scenarioId: string;
   phase: GamePhase;
@@ -163,6 +164,8 @@ export interface PlayerSyncedView {
     roleId: string | null;
     /** Pour un Voyageur, son alignement lui est communiqué en privé ; pour les autres, déduit de leur rôle perçu (ou mis à jour si changement d'alignement) */
     alignment: Alignment | null;
+    /** Rôles hors-jeu proposés comme bluffs (transmis uniquement au Démon !) */
+    demonBluffRoleIds?: string[];
   };
   seats: PublicPlayerSeat[];
   rolesDistributed: boolean;
