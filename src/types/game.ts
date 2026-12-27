@@ -219,6 +219,7 @@ export type ClientToHostMessage =
   | {
       type: 'PING';
       playerId: string;
+      name?: string;
     };
 
 /** Messages envoyés de l'Hôte (Conteur) vers un Joueur via WebRTC */

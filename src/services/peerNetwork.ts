@@ -3,6 +3,10 @@ import {
   ClientToHostMessage,
   HostToClientMessage,
 } from '../types/game';
+import {
+  deriveRoomTopicHash,
+  MultiBrokerMqttPool,
+} from './mqttLite';
 
 const PEER_ID_PREFIX = 'botc-fr-grim-v1-';
 
@@ -18,9 +22,10 @@ export type ConnectionStatus =
   | 'error';
 
 const PEER_OPTIONS = {
-  debug: 1,
+  debug: 0,
   config: {
     iceServers: [
+      { urls: 'stun:stun.cloudflare.com:3478' },
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
       { urls: 'stun:stun2.l.google.com:19302' },
@@ -28,63 +33,216 @@ const PEER_OPTIONS = {
   },
 };
 
-interface BroadcastEnvelope {
-  target: 'host' | string; // 'host' ou playerId
-  fromPlayerId?: string;
-  payload: ClientToHostMessage | HostToClientMessage;
+interface WireEnvelope {
+  v: 2;
+  id: string;
+  from: 'host' | string;
+  to: 'host' | 'all' | string;
+  msg: ClientToHostMessage | HostToClientMessage | { type: 'HOST_READY' };
+}
+
+function makePacketId(): string {
+  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+class PacketDeduplicator {
+  private seen = new Set<string>();
+  private queue: string[] = [];
+  private maxSize = 500;
+
+  isDuplicate(id: string | undefined): boolean {
+    if (!id) return false;
+    if (this.seen.has(id)) return true;
+    this.seen.add(id);
+    this.queue.push(id);
+    if (this.queue.length > this.maxSize) {
+      const oldest = this.queue.shift();
+      if (oldest) this.seen.delete(oldest);
+    }
+    return false;
+  }
 }
 
 /**
- * Contrôleur réseau Hôte (Conteur).
- * Utilise WebRTC pair-à-pair via PeerJS pour connecter tous les téléphones des joueurs
- * sans aucun backend à héberger, doublé d'un canal BroadcastChannel local pour
- * permettre aussi le test multi-onglets hors-ligne instantané.
+ * Contrôleur réseau Hôte (Conteur) — Architecture Hybride Triple-Transport :
+ * 1. Relais WebSocket TLS chiffré AES-GCM (MQTT-over-WSS multi-courtiers) :
+ *    traverse 100 % des partages de connexion 4G/5G (iPhone / Android), CGNAT symétriques
+ *    et pare-feux mobiles sans serveur personnel.
+ * 2. WebRTC pair-à-pair direct (PeerJS) : latence minimale sur WiFi domestique.
+ * 3. BroadcastChannel : instantané entre onglets d'un même appareil.
  */
 export class HostPeerServer {
   private peer: Peer | null = null;
+  private peerOpen = false;
+  private peerEverOpened = false;
+  private peerRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private mqttPool: MultiBrokerMqttPool | null = null;
+  private mqttReady = false;
+
   private connectionsByPlayerId = new Map<string, DataConnection>();
   private pendingConnections = new Set<DataConnection>();
+  private lastSeenByPlayerId = new Map<string, number>();
+  private disconnectedPlayers = new Set<string>();
+  private presenceTimer: ReturnType<typeof setInterval> | null = null;
+
   private bc: BroadcastChannel | null = null;
+  private dedup = new PacketDeduplicator();
   private destroyed = false;
+  private startedAt = 0;
+
   private roomCode: string;
+  private allowInitialCodeRotation: boolean;
+  private topicHash: string;
+  private hostTopic: string;
+  private broadcastTopic: string;
 
   private onMessage: (playerId: string, msg: ClientToHostMessage) => void;
   private onDisconnect: (playerId: string) => void;
-  private onStatusChange: (status: ConnectionStatus, errorMsg?: string) => void;
+  private onStatusChange: (status: ConnectionStatus, detail?: string) => void;
   private onRoomCodeCollision?: () => void;
 
   constructor(opts: {
     roomCode: string;
+    allowInitialCodeRotation?: boolean;
     onMessage: (playerId: string, msg: ClientToHostMessage) => void;
     onDisconnect: (playerId: string) => void;
-    onStatusChange: (status: ConnectionStatus, errorMsg?: string) => void;
+    onStatusChange: (status: ConnectionStatus, detail?: string) => void;
     onRoomCodeCollision?: () => void;
   }) {
-    this.roomCode = opts.roomCode;
+    this.roomCode = opts.roomCode.trim().toUpperCase();
+    this.allowInitialCodeRotation = opts.allowInitialCodeRotation ?? false;
+    this.topicHash = deriveRoomTopicHash(this.roomCode);
+    this.hostTopic = `botc-grim/${this.topicHash}/to-host`;
+    this.broadcastTopic = `botc-grim/${this.topicHash}/to-all`;
+
     this.onMessage = opts.onMessage;
     this.onDisconnect = opts.onDisconnect;
     this.onStatusChange = opts.onStatusChange;
     this.onRoomCodeCollision = opts.onRoomCodeCollision;
   }
 
+  private clientTopic(playerId: string): string {
+    return `botc-grim/${this.topicHash}/to-client/${playerId}`;
+  }
+
   start(): void {
     this.destroyed = false;
-    this.onStatusChange('connecting');
+    this.startedAt = Date.now();
+    this.onStatusChange('connecting', 'Ouverture du salon…');
 
-    // Canal local multi-onglets (utile en test local ou hors-ligne sur un même appareil)
+    // 1. Canal local multi-onglets
     if (typeof BroadcastChannel !== 'undefined') {
-      this.bc = new BroadcastChannel(`botc_bc_${this.roomCode.toUpperCase()}`);
-      this.bc.onmessage = (ev: MessageEvent<BroadcastEnvelope>) => {
-        const data = ev.data;
-        if (!data || data.target !== 'host' || !data.fromPlayerId) return;
-        const msg = data.payload as ClientToHostMessage;
-        if (msg.type === 'PING') {
-          this.sendToPlayer(data.fromPlayerId, { type: 'PONG', timestamp: Date.now() });
-          return;
-        }
-        this.onMessage(data.fromPlayerId, msg);
+      this.bc = new BroadcastChannel(`botc_bc_${this.roomCode}`);
+      this.bc.onmessage = (ev: MessageEvent<WireEnvelope>) => {
+        const env = ev.data;
+        if (!env || env.v !== 2 || env.to !== 'host') return;
+        this.processIncomingEnvelope(env);
       };
     }
+
+    // 2. Relais WebSocket TLS chiffré (passe tous les partages de connexion 4G/5G)
+    this.mqttPool = new MultiBrokerMqttPool({
+      roomCode: this.roomCode,
+      topics: [this.hostTopic],
+      onJsonMessage: (_topic, parsed) => {
+        const env = parsed as WireEnvelope;
+        if (!env || env.v !== 2 || env.to !== 'host') return;
+        this.processIncomingEnvelope(env);
+      },
+      onAnyBrokerReadyChange: (ready) => {
+        if (this.destroyed) return;
+        const becameReady = !this.mqttReady && ready;
+        this.mqttReady = ready;
+        this.emitAggregatedStatus();
+        if (becameReady) {
+          this.announceHostReady();
+        }
+      },
+    });
+    this.mqttPool.start();
+
+    // 3. WebRTC PeerJS en complément
+    this.startPeerJs();
+
+    // 4. Surveillance de présence multi-transport & maintien en vie
+    this.presenceTimer = setInterval(() => {
+      if (this.destroyed) return;
+      const now = Date.now();
+      for (const [pid, lastSeen] of this.lastSeenByPlayerId.entries()) {
+        if (now - lastSeen > 25000 && !this.disconnectedPlayers.has(pid)) {
+          const rtcConn = this.connectionsByPlayerId.get(pid);
+          if (!rtcConn || !rtcConn.open) {
+            this.disconnectedPlayers.add(pid);
+            this.onDisconnect(pid);
+          }
+        }
+      }
+      // Vérification périodique des sockets hôtes après bascule réseau / partage de connexion
+      this.mqttPool?.reconnectAll();
+      if (!this.peerOpen) {
+        this.ensurePeerJsAlive();
+      }
+    }, 6000);
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleWakeUp);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.handleWakeUp);
+    }
+  }
+
+  private emitAggregatedStatus(): void {
+    if (this.destroyed) return;
+    if (this.mqttReady && this.peerOpen) {
+      this.onStatusChange('online', 'Prêt (Relais mobile 4G/WiFi + P2P actifs)');
+    } else if (this.mqttReady) {
+      this.onStatusChange('online', 'Prêt (Relais mobile 4G/Partage de connexion actif)');
+    } else if (this.peerOpen) {
+      this.onStatusChange('online', 'Prêt (WebRTC P2P actif)');
+    } else {
+      this.onStatusChange('reconnecting', 'Reconnexion au réseau…');
+    }
+  }
+
+  private announceHostReady(): void {
+    const env: WireEnvelope = {
+      v: 2,
+      id: makePacketId(),
+      from: 'host',
+      to: 'all',
+      msg: { type: 'HOST_READY' },
+    };
+    this.mqttPool?.publishJson(this.broadcastTopic, env);
+    this.bc?.postMessage(env);
+  }
+
+  private handleWakeUp = () => {
+    if (this.destroyed) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    this.mqttPool?.reconnectAll();
+    this.ensurePeerJsAlive();
+    setTimeout(() => {
+      if (!this.destroyed) this.announceHostReady();
+    }, 400);
+  };
+
+  private startPeerJs(): void {
+    if (this.destroyed) return;
+    if (this.peerRetryTimer) {
+      clearTimeout(this.peerRetryTimer);
+      this.peerRetryTimer = null;
+    }
+    if (this.peer) {
+      try {
+        this.peer.destroy();
+      } catch {
+        // ignore
+      }
+      this.peer = null;
+    }
+    this.peerOpen = false;
 
     try {
       const peerId = roomCodeToPeerId(this.roomCode);
@@ -92,8 +250,11 @@ export class HostPeerServer {
       this.peer = peer;
 
       peer.on('open', () => {
-        if (this.destroyed) return;
-        this.onStatusChange('online');
+        if (this.destroyed || this.peer !== peer) return;
+        this.peerOpen = true;
+        this.peerEverOpened = true;
+        this.emitAggregatedStatus();
+        this.announceHostReady();
       });
 
       peer.on('connection', (conn) => {
@@ -101,97 +262,116 @@ export class HostPeerServer {
           conn.close();
           return;
         }
-        this.handleIncomingConnection(conn);
+        this.handleIncomingRtcConnection(conn);
       });
 
       peer.on('disconnected', () => {
-        if (this.destroyed) return;
-        this.onStatusChange('reconnecting');
-        setTimeout(() => {
-          if (!this.destroyed && this.peer && this.peer.disconnected && !this.peer.destroyed) {
-            try {
-              this.peer.reconnect();
-            } catch {
-              // ignore
-            }
-          }
-        }, 1500);
+        if (this.destroyed || this.peer !== peer) return;
+        this.peerOpen = false;
+        this.emitAggregatedStatus();
+        this.schedulePeerReconnect(2000);
       });
 
       peer.on('error', (err: Error & { type?: string }) => {
-        if (this.destroyed) return;
-        if (err.type === 'unavailable-id' && this.onRoomCodeCollision) {
+        if (this.destroyed || this.peer !== peer) return;
+        this.peerOpen = false;
+
+        // Ne changer le code salon QUE s'il s'agit d'une vraie collision à la création initiale
+        // (jamais lors d'une reconnexion après verrouillage ou partage de connexion !)
+        if (
+          err.type === 'unavailable-id' &&
+          this.allowInitialCodeRotation &&
+          !this.peerEverOpened &&
+          Date.now() - this.startedAt < 5000 &&
+          this.lastSeenByPlayerId.size === 0 &&
+          this.onRoomCodeCollision
+        ) {
           this.onRoomCodeCollision();
           return;
         }
-        // Si pas d'internet pour le signaling PeerJS, le canal local reste opérationnel
-        this.onStatusChange(
-          this.peer?.open ? 'online' : 'error',
-          err.message || 'Erreur de signalisation WebRTC'
-        );
-      });
-    } catch (e) {
-      this.onStatusChange('error', e instanceof Error ? e.message : 'Erreur WebRTC');
-    }
 
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', this.handleVisibility);
+        this.emitAggregatedStatus();
+        this.schedulePeerReconnect(4500);
+      });
+    } catch {
+      this.emitAggregatedStatus();
+      this.schedulePeerReconnect(5000);
     }
   }
 
-  private handleVisibility = () => {
-    if (document.visibilityState === 'visible' && !this.destroyed) {
-      if (this.peer && this.peer.disconnected && !this.peer.destroyed) {
-        this.onStatusChange('reconnecting');
-        try {
-          this.peer.reconnect();
-        } catch {
-          // ignore
-        }
+  private ensurePeerJsAlive(): void {
+    if (this.destroyed || this.peerOpen) return;
+    if (this.peer && this.peer.disconnected && !this.peer.destroyed) {
+      try {
+        this.peer.reconnect();
+        return;
+      } catch {
+        // recréer ci-dessous
       }
     }
-  };
+    if (!this.peer || this.peer.destroyed) {
+      this.startPeerJs();
+    }
+  }
 
-  private handleIncomingConnection(conn: DataConnection): void {
+  private schedulePeerReconnect(delayMs: number): void {
+    if (this.destroyed || this.peerRetryTimer) return;
+    this.peerRetryTimer = setTimeout(() => {
+      this.peerRetryTimer = null;
+      this.ensurePeerJsAlive();
+    }, delayMs);
+  }
+
+  private handleIncomingRtcConnection(conn: DataConnection): void {
     this.pendingConnections.add(conn);
     let boundPlayerId: string | null = null;
 
     conn.on('data', (raw) => {
-      const msg = raw as ClientToHostMessage;
-      if (!msg || typeof msg !== 'object' || !('type' in msg)) return;
+      if (!raw || typeof raw !== 'object') return;
 
-      const pid = msg.playerId;
-      if (pid) {
-        if (boundPlayerId !== pid) {
-          boundPlayerId = pid;
-          this.pendingConnections.delete(conn);
-          const existing = this.connectionsByPlayerId.get(pid);
-          if (existing && existing !== conn) {
-            try {
-              existing.close();
-            } catch {
-              // ignore
-            }
+      // Compatibilité enveloppe v2 et message brut
+      let env: WireEnvelope;
+      if ('v' in (raw as WireEnvelope) && (raw as WireEnvelope).v === 2) {
+        env = raw as WireEnvelope;
+      } else {
+        const legacy = raw as ClientToHostMessage;
+        if (!('type' in legacy)) return;
+        env = {
+          v: 2,
+          id: makePacketId(),
+          from: legacy.playerId,
+          to: 'host',
+          msg: legacy,
+        };
+      }
+
+      const pid = env.from;
+      if (pid && pid !== 'host' && boundPlayerId !== pid) {
+        boundPlayerId = pid;
+        this.pendingConnections.delete(conn);
+        const existing = this.connectionsByPlayerId.get(pid);
+        if (existing && existing !== conn) {
+          try {
+            existing.close();
+          } catch {
+            // ignore
           }
-          this.connectionsByPlayerId.set(pid, conn);
         }
+        this.connectionsByPlayerId.set(pid, conn);
       }
 
-      if (msg.type === 'PING' && boundPlayerId) {
-        this.sendToPlayer(boundPlayerId, { type: 'PONG', timestamp: Date.now() });
-        return;
-      }
-
-      if (boundPlayerId) {
-        this.onMessage(boundPlayerId, msg);
-      }
+      this.processIncomingEnvelope(env);
     });
 
     const cleanup = () => {
       this.pendingConnections.delete(conn);
       if (boundPlayerId && this.connectionsByPlayerId.get(boundPlayerId) === conn) {
         this.connectionsByPlayerId.delete(boundPlayerId);
-        this.onDisconnect(boundPlayerId);
+        // Ne pas déconnecter immédiatement le joueur s'il communique toujours via le relais WSS !
+        if (!this.mqttReady) {
+          this.disconnectedPlayers.add(boundPlayerId);
+          this.onDisconnect(boundPlayerId);
+        }
       }
     };
 
@@ -199,26 +379,66 @@ export class HostPeerServer {
     conn.on('error', cleanup);
   }
 
+  private processIncomingEnvelope(env: WireEnvelope): void {
+    if (this.destroyed) return;
+    if (this.dedup.isDuplicate(env.id)) return;
+    const msg = env.msg;
+    if (!msg || msg.type === 'HOST_READY') return;
+
+    const clientMsg = msg as ClientToHostMessage;
+    const pid = clientMsg.playerId || env.from;
+    if (!pid || pid === 'host') return;
+
+    const wasDisconnected = this.disconnectedPlayers.has(pid);
+    this.lastSeenByPlayerId.set(pid, Date.now());
+    this.disconnectedPlayers.delete(pid);
+
+    if (clientMsg.type === 'PING') {
+      this.sendToPlayer(pid, { type: 'PONG', timestamp: Date.now() });
+      // Si le joueur était marqué hors-ligne et revient via PING, notifier l'app pour rafraîchir son statut
+      if (wasDisconnected && clientMsg.name) {
+        this.onMessage(pid, {
+          type: 'JOIN_REQUEST',
+          playerId: pid,
+          name: clientMsg.name,
+        });
+      }
+      return;
+    }
+
+    this.onMessage(pid, clientMsg);
+  }
+
   sendToPlayer(playerId: string, message: HostToClientMessage): void {
+    const env: WireEnvelope = {
+      v: 2,
+      id: makePacketId(),
+      from: 'host',
+      to: playerId,
+      msg: message,
+    };
+
+    // 1. Envoi WebRTC direct s'il est ouvert
     const conn = this.connectionsByPlayerId.get(playerId);
     if (conn && conn.open) {
       try {
-        conn.send(message);
+        conn.send(env);
       } catch {
-        // fallback or wait for reconnect
+        // le relais WSS prend le relais
       }
     }
-    if (this.bc) {
-      const env: BroadcastEnvelope = {
-        target: playerId,
-        payload: message,
-      };
-      this.bc.postMessage(env);
-    }
+
+    // 2. Envoi via relais WSS chiffré (garantit la réception en partage de connexion 4G/5G)
+    this.mqttPool?.publishJson(this.clientTopic(playerId), env);
+
+    // 3. Envoi local multi-onglets
+    this.bc?.postMessage(env);
   }
 
   kickPlayer(playerId: string, reason = 'Retiré de la partie par le Conteur.'): void {
     this.sendToPlayer(playerId, { type: 'KICKED', reason });
+    this.lastSeenByPlayerId.delete(playerId);
+    this.disconnectedPlayers.delete(playerId);
     const conn = this.connectionsByPlayerId.get(playerId);
     if (conn) {
       this.connectionsByPlayerId.delete(playerId);
@@ -234,8 +454,19 @@ export class HostPeerServer {
 
   destroy(): void {
     this.destroyed = true;
+    if (this.peerRetryTimer) {
+      clearTimeout(this.peerRetryTimer);
+      this.peerRetryTimer = null;
+    }
+    if (this.presenceTimer) {
+      clearInterval(this.presenceTimer);
+      this.presenceTimer = null;
+    }
     if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', this.handleVisibility);
+      document.removeEventListener('visibilitychange', this.handleWakeUp);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.handleWakeUp);
     }
     for (const conn of this.connectionsByPlayerId.values()) {
       try {
@@ -253,6 +484,8 @@ export class HostPeerServer {
     }
     this.connectionsByPlayerId.clear();
     this.pendingConnections.clear();
+    this.mqttPool?.destroy();
+    this.mqttPool = null;
     if (this.bc) {
       this.bc.close();
       this.bc = null;
@@ -269,23 +502,38 @@ export class HostPeerServer {
 }
 
 /**
- * Contrôleur réseau Client (Joueur).
- * Se connecte en pair-à-pair au téléphone du Conteur à partir du code de salon,
- * avec battement de cœur (heartbeat) et reconnexion automatique au déverrouillage de l'écran.
+ * Contrôleur réseau Client (Joueur) — Architecture Hybride Triple-Transport.
+ * Maintient une boucle d'inscription tant que le premier STATE_SYNC n'a pas été reçu,
+ * et bascule de façon transparente entre WebRTC et le relais WSS chiffré.
  */
 export class PlayerPeerClient {
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
+  private rtcOpen = false;
+  private rtcConnectTimeout: ReturnType<typeof setTimeout> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private mqttPool: MultiBrokerMqttPool | null = null;
+  private mqttReady = false;
+
   private bc: BroadcastChannel | null = null;
   private bcConnected = false;
+
+  private dedup = new PacketDeduplicator();
   private destroyed = false;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private hasSyncedWithHost = false;
+  private lastHostTrafficAt = 0;
+  private joinRetryTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  private lastPongAt = 0;
 
   private roomCode: string;
   private playerId: string;
   private playerName: string;
+  private topicHash: string;
+  private hostTopic: string;
+  private myTopic: string;
+  private broadcastTopic: string;
+
   private onMessage: (msg: HostToClientMessage) => void;
   private onStatusChange: (status: ConnectionStatus, detail?: string) => void;
 
@@ -299,72 +547,128 @@ export class PlayerPeerClient {
     this.roomCode = opts.roomCode.trim().toUpperCase();
     this.playerId = opts.playerId;
     this.playerName = opts.playerName.trim();
+    this.topicHash = deriveRoomTopicHash(this.roomCode);
+    this.hostTopic = `botc-grim/${this.topicHash}/to-host`;
+    this.myTopic = `botc-grim/${this.topicHash}/to-client/${this.playerId}`;
+    this.broadcastTopic = `botc-grim/${this.topicHash}/to-all`;
+
     this.onMessage = opts.onMessage;
     this.onStatusChange = opts.onStatusChange;
   }
 
   start(): void {
     this.destroyed = false;
-    this.onStatusChange('connecting');
+    this.hasSyncedWithHost = false;
+    this.onStatusChange('connecting', `Recherche du salon ${this.roomCode}…`);
 
+    // 1. BroadcastChannel local
     if (typeof BroadcastChannel !== 'undefined') {
       this.bc = new BroadcastChannel(`botc_bc_${this.roomCode}`);
-      this.bc.onmessage = (ev: MessageEvent<BroadcastEnvelope>) => {
-        const data = ev.data;
-        if (!data || data.target !== this.playerId) return;
-        const msg = data.payload as HostToClientMessage;
-        this.lastPongAt = Date.now();
-        if (!this.bcConnected && (!this.conn || !this.conn.open)) {
-          this.bcConnected = true;
-          this.onStatusChange('online');
-        }
-        if (msg.type === 'PONG') return;
-        this.onMessage(msg);
+      this.bc.onmessage = (ev: MessageEvent<WireEnvelope>) => {
+        const env = ev.data;
+        if (!env || env.v !== 2) return;
+        if (env.to !== this.playerId && env.to !== 'all') return;
+        this.bcConnected = true;
+        this.processIncomingEnvelope(env);
       };
-      // Tenter immédiatement une jonction locale au cas où l'hôte est sur le même appareil
-      this.sendViaBroadcast({
-        type: 'JOIN_REQUEST',
+      this.sendJoinRequest();
+    }
+
+    // 2. Relais WebSocket TLS chiffré (fonctionne en partage de connexion mobile 4G/5G)
+    this.mqttPool = new MultiBrokerMqttPool({
+      roomCode: this.roomCode,
+      topics: [this.myTopic, this.broadcastTopic],
+      onJsonMessage: (_topic, parsed) => {
+        const env = parsed as WireEnvelope;
+        if (!env || env.v !== 2) return;
+        if (env.to !== this.playerId && env.to !== 'all') return;
+        this.processIncomingEnvelope(env);
+      },
+      onAnyBrokerReadyChange: (ready) => {
+        if (this.destroyed) return;
+        const becameReady = !this.mqttReady && ready;
+        this.mqttReady = ready;
+        this.updateStatusIndicator();
+        if (becameReady) {
+          this.sendJoinRequest();
+        }
+      },
+    });
+    this.mqttPool.start();
+
+    // 3. WebRTC PeerJS
+    this.connectPeerJs();
+
+    // 4. Boucle rapide d'adhésion : renvoie JOIN_REQUEST toutes les 2.5s tant qu'on n'a pas reçu STATE_SYNC
+    this.joinRetryTimer = setInterval(() => {
+      if (this.destroyed) return;
+      if (!this.hasSyncedWithHost) {
+        this.mqttPool?.reconnectAll();
+        if (this.mqttReady || this.rtcOpen || this.bc) {
+          this.sendJoinRequest();
+        }
+      }
+    }, 2500);
+
+    // 5. Heartbeat continu une fois connecté
+    this.heartbeatTimer = setInterval(() => {
+      if (this.destroyed) return;
+      this.send({
+        type: 'PING',
         playerId: this.playerId,
         name: this.playerName,
       });
-    }
 
-    this.connectPeer();
-
-    this.heartbeatTimer = setInterval(() => {
-      if (this.destroyed) return;
-      this.send({ type: 'PING', playerId: this.playerId });
       if (
-        this.conn &&
-        this.conn.open &&
-        this.lastPongAt > 0 &&
-        Date.now() - this.lastPongAt > 22000
+        this.hasSyncedWithHost &&
+        this.lastHostTrafficAt > 0 &&
+        Date.now() - this.lastHostTrafficAt > 20000
       ) {
-        // Connexion silencieusement figée après mise en veille mobile -> reconnecter
-        this.scheduleReconnect(300);
+        // Plus de réponse du Conteur depuis 20s -> relancer les transports et redemander un sync
+        this.hasSyncedWithHost = false;
+        this.updateStatusIndicator();
+        this.mqttPool?.reconnectAll();
+        if (!this.rtcOpen) this.scheduleRtcReconnect(300);
+        this.sendJoinRequest();
       }
-    }, 7000);
+    }, 6000);
 
     if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', this.handleVisibility);
+      document.addEventListener('visibilitychange', this.handleWakeUp);
     }
     if (typeof window !== 'undefined') {
-      window.addEventListener('online', this.handleVisibility);
+      window.addEventListener('online', this.handleWakeUp);
     }
   }
 
-  private handleVisibility = () => {
+  private updateStatusIndicator(customDetail?: string): void {
+    if (this.destroyed) return;
+    if (this.hasSyncedWithHost && (this.mqttReady || this.rtcOpen || this.bcConnected)) {
+      this.onStatusChange('online');
+      return;
+    }
+    if (this.mqttReady || this.rtcOpen) {
+      this.onStatusChange(
+        'connecting',
+        customDetail ||
+          `Connecté au relais — en attente du Grimoire « ${this.roomCode} » (vérifiez le code et que l'écran du Conteur est ouvert)…`
+      );
+      return;
+    }
+    this.onStatusChange(
+      'reconnecting',
+      customDetail || 'Connexion au réseau mobile / WiFi…'
+    );
+  }
+
+  private handleWakeUp = () => {
     if (this.destroyed) return;
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-    if (!this.conn || !this.conn.open) {
-      this.reconnectNow();
-    } else {
-      this.send({
-        type: 'JOIN_REQUEST',
-        playerId: this.playerId,
-        name: this.playerName,
-      });
+    this.mqttPool?.reconnectAll();
+    if (!this.rtcOpen) {
+      this.connectPeerJs();
     }
+    this.sendJoinRequest();
   };
 
   reconnectNow(): void {
@@ -373,17 +677,54 @@ export class PlayerPeerClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    this.sendViaBroadcast({
+    this.mqttPool?.reconnectAll();
+    this.connectPeerJs();
+    this.sendJoinRequest();
+  }
+
+  private sendJoinRequest(): void {
+    this.send({
       type: 'JOIN_REQUEST',
       playerId: this.playerId,
       name: this.playerName,
     });
-    this.connectPeer();
   }
 
-  private connectPeer(): void {
+  private processIncomingEnvelope(env: WireEnvelope): void {
     if (this.destroyed) return;
+    if (this.dedup.isDuplicate(env.id)) return;
+    const msg = env.msg;
+    if (!msg) return;
 
+    this.lastHostTrafficAt = Date.now();
+
+    if (msg.type === 'HOST_READY') {
+      // Le Conteur vient d'ouvrir ou réveiller son salon : répondre immédiatement !
+      this.sendJoinRequest();
+      return;
+    }
+
+    if (msg.type === 'PONG') {
+      if (this.hasSyncedWithHost) {
+        this.onStatusChange('online');
+      }
+      return;
+    }
+
+    if (msg.type === 'STATE_SYNC') {
+      this.hasSyncedWithHost = true;
+      this.onStatusChange('online');
+    }
+
+    this.onMessage(msg as HostToClientMessage);
+  }
+
+  private connectPeerJs(): void {
+    if (this.destroyed) return;
+    if (this.rtcConnectTimeout) {
+      clearTimeout(this.rtcConnectTimeout);
+      this.rtcConnectTimeout = null;
+    }
     if (this.conn) {
       try {
         this.conn.close();
@@ -400,10 +741,7 @@ export class PlayerPeerClient {
       }
       this.peer = null;
     }
-
-    if (!this.bcConnected) {
-      this.onStatusChange('connecting');
-    }
+    this.rtcOpen = false;
 
     try {
       const peer = new Peer(PEER_OPTIONS);
@@ -415,107 +753,135 @@ export class PlayerPeerClient {
         const conn = peer.connect(hostPeerId, { reliable: true });
         this.conn = conn;
 
+        // Timeout si ICE WebRTC est bloqué par le CGNAT 4G / partage de connexion
+        this.rtcConnectTimeout = setTimeout(() => {
+          if (!this.rtcOpen && this.conn === conn) {
+            try {
+              conn.close();
+            } catch {
+              // ignore
+            }
+            this.scheduleRtcReconnect(6000);
+          }
+        }, 8000);
+
         conn.on('open', () => {
-          if (this.destroyed) return;
-          this.lastPongAt = Date.now();
-          this.onStatusChange('online');
-          conn.send({
-            type: 'JOIN_REQUEST',
-            playerId: this.playerId,
-            name: this.playerName,
-          } satisfies ClientToHostMessage);
+          if (this.destroyed || this.conn !== conn) return;
+          if (this.rtcConnectTimeout) {
+            clearTimeout(this.rtcConnectTimeout);
+            this.rtcConnectTimeout = null;
+          }
+          this.rtcOpen = true;
+          this.updateStatusIndicator();
+          this.sendJoinRequest();
         });
 
         conn.on('data', (raw) => {
-          const msg = raw as HostToClientMessage;
-          if (!msg || typeof msg !== 'object' || !('type' in msg)) return;
-          this.lastPongAt = Date.now();
-          if (msg.type === 'PONG') return;
-          this.onMessage(msg);
+          if (!raw || typeof raw !== 'object') return;
+          if ('v' in (raw as WireEnvelope) && (raw as WireEnvelope).v === 2) {
+            this.processIncomingEnvelope(raw as WireEnvelope);
+          } else if ('type' in (raw as HostToClientMessage)) {
+            this.processIncomingEnvelope({
+              v: 2,
+              id: makePacketId(),
+              from: 'host',
+              to: this.playerId,
+              msg: raw as HostToClientMessage,
+            });
+          }
         });
 
         conn.on('close', () => {
           if (this.destroyed) return;
-          if (!this.bcConnected) {
-            this.onStatusChange('reconnecting', 'Connexion interrompue, reconnexion…');
-          }
-          this.scheduleReconnect(2000);
+          this.rtcOpen = false;
+          this.updateStatusIndicator();
+          this.scheduleRtcReconnect(4500);
         });
 
         conn.on('error', () => {
           if (this.destroyed) return;
-          this.scheduleReconnect(2500);
+          this.rtcOpen = false;
+          this.scheduleRtcReconnect(5000);
         });
       });
 
-      peer.on('error', (err: Error & { type?: string }) => {
+      peer.on('error', () => {
         if (this.destroyed) return;
-        if (this.bcConnected) return; // Connecté localement
-        const detail =
-          err.type === 'peer-unavailable'
-            ? `Salon « ${this.roomCode} » introuvable ou Conteur hors-ligne.`
-            : err.message || 'Erreur de connexion pair-à-pair.';
-        this.onStatusChange('reconnecting', detail);
-        this.scheduleReconnect(3000);
+        this.rtcOpen = false;
+        this.updateStatusIndicator();
+        this.scheduleRtcReconnect(6000);
       });
-    } catch (e) {
-      if (!this.bcConnected) {
-        this.onStatusChange('error', e instanceof Error ? e.message : 'Erreur WebRTC');
-      }
-      this.scheduleReconnect(3500);
+    } catch {
+      this.scheduleRtcReconnect(6000);
     }
   }
 
-  private scheduleReconnect(delayMs: number): void {
+  private scheduleRtcReconnect(delayMs: number): void {
     if (this.destroyed || this.reconnectTimer) return;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      this.connectPeer();
+      if (!this.rtcOpen) {
+        this.connectPeerJs();
+      }
     }, delayMs);
   }
 
-  private sendViaBroadcast(message: ClientToHostMessage): void {
-    if (!this.bc) return;
-    const env: BroadcastEnvelope = {
-      target: 'host',
-      fromPlayerId: this.playerId,
-      payload: message,
-    };
-    this.bc.postMessage(env);
-  }
-
   send(message: ClientToHostMessage): boolean {
+    const env: WireEnvelope = {
+      v: 2,
+      id: makePacketId(),
+      from: this.playerId,
+      to: 'host',
+      msg: message,
+    };
+
     let sent = false;
-    if (this.conn && this.conn.open) {
+
+    if (this.conn && this.conn.open && this.rtcOpen) {
       try {
-        this.conn.send(message);
+        this.conn.send(env);
         sent = true;
       } catch {
-        // fallback below
+        // fallback WSS
       }
     }
+
+    if (this.mqttPool && this.mqttReady) {
+      this.mqttPool.publishJson(this.hostTopic, env);
+      sent = true;
+    }
+
     if (this.bc) {
-      this.sendViaBroadcast(message);
+      this.bc.postMessage(env);
       if (this.bcConnected) sent = true;
     }
+
     return sent;
   }
 
   destroy(): void {
     this.destroyed = true;
+    if (this.rtcConnectTimeout) {
+      clearTimeout(this.rtcConnectTimeout);
+      this.rtcConnectTimeout = null;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+    }
+    if (this.joinRetryTimer) {
+      clearInterval(this.joinRetryTimer);
+      this.joinRetryTimer = null;
     }
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
     if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', this.handleVisibility);
+      document.removeEventListener('visibilitychange', this.handleWakeUp);
     }
     if (typeof window !== 'undefined') {
-      window.removeEventListener('online', this.handleVisibility);
+      window.removeEventListener('online', this.handleWakeUp);
     }
     if (this.conn) {
       try {
@@ -525,6 +891,8 @@ export class PlayerPeerClient {
       }
       this.conn = null;
     }
+    this.mqttPool?.destroy();
+    this.mqttPool = null;
     if (this.bc) {
       this.bc.close();
       this.bc = null;

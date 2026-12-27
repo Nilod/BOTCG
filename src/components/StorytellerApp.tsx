@@ -75,6 +75,11 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
   }>({ open: false, playerId: null });
 
   const serverRef = useRef<HostPeerServer | null>(null);
+  const stateRef = useRef<HostGameState>(state);
+  stateRef.current = state;
+  const isFreshEmptyRoomRef = useRef<boolean>(
+    initialState.players.length === 0 && !initialState.rolesDistributed
+  );
   const seenChatIdsRef = useRef<Set<string>>(new Set());
 
   const scenario = useMemo(() => getScenarioById(state.scenarioId), [state.scenarioId]);
@@ -206,6 +211,16 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
             }),
           };
         });
+
+        // Garantir l'envoi immédiat de STATE_SYNC même si le joueur était déjà marqué connecté
+        setTimeout(() => {
+          const srv = serverRef.current;
+          if (!srv) return;
+          const view = buildPlayerSyncedView(stateRef.current, incomingPlayerId);
+          if (view) {
+            srv.sendToPlayer(incomingPlayerId, { type: 'STATE_SYNC', state: view });
+          }
+        }, 30);
         return;
       }
 
@@ -282,10 +297,11 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
     []
   );
 
-  // Démarrage du serveur pair-à-pair WebRTC
+  // Démarrage du serveur hybride (Relais WSS chiffré + WebRTC P2P)
   useEffect(() => {
     const server = new HostPeerServer({
       roomCode: state.roomCode,
+      allowInitialCodeRotation: isFreshEmptyRoomRef.current,
       onMessage: handleClientMessage,
       onDisconnect: (pid) => {
         setState((prev) => ({
@@ -300,10 +316,13 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
         setStatusDetail(detail);
       },
       onRoomCodeCollision: () => {
-        // Régénérer un code libre en cas de collision rare sur PeerServer
-        setState((prev) => ({ ...prev, roomCode: generateRoomCode() }));
+        // Uniquement lors de la création initiale d'un salon vide (jamais en cours de partie)
+        if (isFreshEmptyRoomRef.current && stateRef.current.players.length === 0) {
+          setState((prev) => ({ ...prev, roomCode: generateRoomCode() }));
+        }
       },
     });
+    isFreshEmptyRoomRef.current = false;
     serverRef.current = server;
     server.start();
 

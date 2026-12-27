@@ -146,8 +146,8 @@ export const QrJoinModal: React.FC<QrJoinModalProps> = ({
             />
             <span className="text-stone-400">
               {connectionStatus === 'online'
-                ? 'Hôte WebRTC prêt à recevoir les joueurs'
-                : statusDetail || 'Connexion au relais de signalisation…'}
+                ? statusDetail || 'Hôte prêt à recevoir les joueurs'
+                : statusDetail || 'Connexion au relais…'}
             </span>
           </div>
         </div>
