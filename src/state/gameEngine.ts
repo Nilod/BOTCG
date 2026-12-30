@@ -61,6 +61,7 @@ export function createInitialHostState(
     rolesDistributed: false,
     completedNightSteps: [],
     pendingNightDeathIds: [],
+    impNightVictimId: null,
     dayTrack: createEmptyDayTrack(),
     publicLog: [
       {
@@ -416,6 +417,10 @@ export function createSpyGrimoireCard(
       roleId: p.trueRoleId,
       alive: p.alive,
       reminders: p.reminders.map((r) => r.label),
+      reminderTokens: p.reminders.map((r) => ({
+        sourceRoleId: r.sourceRoleId,
+        label: r.label,
+      })),
     })),
   };
 }

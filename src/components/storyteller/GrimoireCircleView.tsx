@@ -212,6 +212,7 @@ export const GrimoireCircleView: React.FC<GrimoireCircleViewProps> = ({
               >
                 <RoleToken
                   role={trueRole}
+                  rolesMap={rolesMap}
                   disguiseRole={disguiseRole}
                   alignment={p.alignment}
                   alive={p.alive}
@@ -248,6 +249,7 @@ export const GrimoireCircleView: React.FC<GrimoireCircleViewProps> = ({
                 <div className="flex items-center gap-3 min-w-0">
                   <RoleToken
                     role={trueRole}
+                    rolesMap={rolesMap}
                     disguiseRole={disguiseRole}
                     alignment={p.alignment}
                     alive={p.alive}
@@ -279,15 +281,28 @@ export const GrimoireCircleView: React.FC<GrimoireCircleViewProps> = ({
                     )}
                   </div>
                 </div>
-                <div className="flex flex-wrap justify-end gap-1 max-w-[38%]">
-                  {p.reminders.map((r) => (
-                    <span
-                      key={r.id}
-                      className="text-[10px] px-1.5 py-0.5 rounded bg-purple-950 text-purple-200 border border-purple-500/40"
-                    >
-                      {r.label}
-                    </span>
-                  ))}
+                <div className="flex flex-wrap justify-end gap-1 max-w-[42%]">
+                  {p.reminders.map((r) => {
+                    const srcRole = rolesMap[r.sourceRoleId];
+                    return (
+                      <span
+                        key={r.id}
+                        title={srcRole ? `${srcRole.name} : ${r.label}` : r.label}
+                        className="text-[10px] px-1.5 py-0.5 rounded bg-purple-950 text-purple-200 border border-purple-500/40 inline-flex items-center gap-1"
+                      >
+                        {srcRole && (
+                          <span className="w-4 h-4 rounded-full token-parchment inline-flex items-center justify-center shrink-0">
+                            <img
+                              src={getRoleIcon(srcRole)}
+                              alt={srcRole.name}
+                              className="w-3.5 h-3.5 object-contain"
+                            />
+                          </span>
+                        )}
+                        <span>{r.label}</span>
+                      </span>
+                    );
+                  })}
                 </div>
               </button>
             );

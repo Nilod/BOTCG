@@ -158,16 +158,30 @@ export const FullscreenInfoCardModal: React.FC<{
                       </p>
                     </div>
                   </div>
-                  {s.reminders.length > 0 && (
-                    <div className="flex flex-wrap justify-end gap-1 max-w-[45%]">
-                      {s.reminders.map((rem, i) => (
-                        <span
-                          key={i}
-                          className="text-[9px] px-1.5 py-0.5 rounded bg-purple-950 text-purple-200 border border-purple-500/40"
-                        >
-                          {rem}
-                        </span>
-                      ))}
+                  {(s.reminderTokens ? s.reminderTokens.length > 0 : s.reminders.length > 0) && (
+                    <div className="flex flex-wrap justify-end gap-1 max-w-[48%]">
+                      {(s.reminderTokens ??
+                        s.reminders.map((label) => ({ sourceRoleId: 'custom', label }))
+                      ).map((rem, i) => {
+                        const remRole = rolesMap[rem.sourceRoleId];
+                        return (
+                          <span
+                            key={i}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-purple-950 text-purple-200 border border-purple-500/40 inline-flex items-center gap-1"
+                          >
+                            {remRole && (
+                              <span className="w-3.5 h-3.5 rounded-full token-parchment inline-flex items-center justify-center shrink-0">
+                                <img
+                                  src={getRoleIcon(remRole)}
+                                  alt={remRole.name}
+                                  className="w-3 h-3 object-contain"
+                                />
+                              </span>
+                            )}
+                            <span>{rem.label}</span>
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

@@ -9,6 +9,7 @@ import {
   Flame,
   Moon,
   QrCode,
+  RotateCcw,
   Shuffle,
   Sparkles,
   Trash2,
@@ -51,6 +52,7 @@ interface StorytellerSetupTabProps {
   onAutoPickBluffs: () => void;
   onDistributeRoles: () => void;
   onStartFirstNight: () => void;
+  onResetGame: () => void;
 }
 
 const SELECTABLE_TEAMS: Array<{
@@ -97,8 +99,11 @@ export const StorytellerSetupTab: React.FC<StorytellerSetupTabProps> = ({
   onAutoPickBluffs,
   onDistributeRoles,
   onStartFirstNight,
+  onResetGame,
 }) => {
   const [localName, setLocalName] = useState('');
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetDoneBanner, setResetDoneBanner] = useState(false);
   const [showTravellerForm, setShowTravellerForm] = useState(false);
   const [travellerName, setTravellerName] = useState('');
   const [travellerExistingId, setTravellerExistingId] = useState('');
@@ -125,9 +130,18 @@ export const StorytellerSetupTab: React.FC<StorytellerSetupTabProps> = ({
 
   const selectedCount = state.selectedRoleIds.length;
   const drunkSelected = state.selectedRoleIds.includes('drunk');
-  const unusedTownsfolk = scenario.roles.filter(
-    (r) => r.team === 'townsfolk' && !state.selectedRoleIds.includes(r.id)
-  );
+  const allDrunkDisguiseRoles = scenario.roles.filter((r) => r.id !== 'drunk');
+  const hasGameProgressToReset =
+    state.rolesDistributed ||
+    state.phase !== 'lobby' ||
+    state.dayNumber > 0 ||
+    state.players.some(
+      (p) =>
+        Boolean(p.trueRoleId) ||
+        !p.alive ||
+        p.reminders.length > 0 ||
+        Boolean(p.storytellerNote)
+    );
   const unusedGoodForBluffs = scenario.roles.filter(
     (r) =>
       (r.team === 'townsfolk' || r.team === 'outsider') &&
@@ -362,6 +376,59 @@ export const StorytellerSetupTab: React.FC<StorytellerSetupTabProps> = ({
               </button>
             </form>
           )}
+
+          {/* Bouton Reset de la partie (retire les rôles de tout le monde et l'état de la manche) */}
+          <div className="pt-2.5 mt-2 border-t border-white/10">
+            {!confirmReset ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setResetDoneBanner(false);
+                  setConfirmReset(true);
+                }}
+                disabled={!hasGameProgressToReset}
+                className="w-full py-2.5 px-3 rounded-xl bg-red-950/50 hover:bg-red-900/60 disabled:bg-black/25 disabled:border-white/5 disabled:text-stone-500 border border-red-500/40 text-red-200 font-bold text-xs flex items-center justify-center gap-2 transition"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset la partie (retirer tous les rôles & l’état)
+              </button>
+            ) : (
+              <div className="p-2.5 rounded-xl bg-red-950/75 border border-red-400/60 space-y-2 text-xs">
+                <p className="text-red-100 font-semibold text-center">
+                  Retirer les rôles de tous les joueurs et remettre l’état de la partie à zéro ?
+                  <span className="block text-[11px] text-red-200/80 font-normal">
+                    (Les joueurs connectés restent assis dans le salon.)
+                  </span>
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="flex-1 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-stone-200 font-bold"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetGame();
+                      setConfirmReset(false);
+                      setResetDoneBanner(true);
+                    }}
+                    className="flex-1 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white font-extrabold flex items-center justify-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Confirmer le Reset
+                  </button>
+                </div>
+              </div>
+            )}
+            {resetDoneBanner && !hasGameProgressToReset && (
+              <p className="mt-1.5 text-center text-[11px] text-emerald-300 font-semibold">
+                ✓ Partie réinitialisée : tous les rôles et l’état ont été retirés.
+              </p>
+            )}
+          </div>
         </div>
       </div>
 
@@ -536,43 +603,69 @@ export const StorytellerSetupTab: React.FC<StorytellerSetupTabProps> = ({
           })}
         </div>
 
-        {/* Configuration spéciale de l'Ivrogne (faux rôle Villageois hors-jeu) */}
+        {/* Configuration spéciale de l'Ivrogne (n'importe quel rôle autorisé comme faux rôle) */}
         {drunkSelected && (
-          <div className="p-3.5 rounded-xl bg-amber-950/35 border border-amber-500/50 space-y-2">
+          <div className="p-3.5 rounded-xl bg-amber-950/35 border border-amber-500/50 space-y-2.5">
             <div className="flex items-center gap-2 text-amber-200 font-bold text-xs">
               <Beer className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>Faux rôle de Villageois pour l’Ivrogne (requis)</span>
+              <span>Faux rôle pour l’Ivrogne (n’importe quel rôle)</span>
             </div>
             <p className="text-[11px] text-stone-300">
-              L’Ivrogne recevra ce jeton de Villageois hors-jeu sur son téléphone sans savoir qu’il
-              est l’Ivrogne :
+              Choisissez n’importe quel rôle : l’Ivrogne recevra ce jeton sur son téléphone sans
+              savoir qu’il est l’Ivrogne (les rôles hors-jeu sont affichés normalement, ceux déjà
+              dans le sac portent la mention <em>en jeu</em>) :
             </p>
-            {unusedTownsfolk.length === 0 ? (
-              <p className="text-xs text-red-300 font-semibold">
-                Laissez au moins 1 Villageois non sélectionné pour déguiser l’Ivrogne.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {unusedTownsfolk.map((tf) => {
-                  const chosen = state.drunkDisguiseRoleId === tf.id;
-                  return (
-                    <button
-                      key={tf.id}
-                      type="button"
-                      onClick={() => onSetDrunkDisguise(tf.id)}
-                      className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${
-                        chosen
-                          ? 'bg-amber-500 text-black border-amber-300 font-bold'
-                          : 'bg-black/40 border-white/15 text-stone-200'
-                      }`}
-                    >
-                      <img src={getRoleIcon(tf)} alt="" className="w-4 h-4 object-contain" />
-                      {tf.name}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <div className="space-y-2">
+              {SELECTABLE_TEAMS.map(({ team, titleColor }) => {
+                const rolesForTeam = allDrunkDisguiseRoles.filter((r) => r.team === team);
+                if (rolesForTeam.length === 0) return null;
+                return (
+                  <div key={team} className="space-y-1">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${titleColor}`}>
+                      {TEAM_LABELS_FR[team].plural}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {rolesForTeam.map((roleOpt) => {
+                        const chosen = state.drunkDisguiseRoleId === roleOpt.id;
+                        const inBag = state.selectedRoleIds.includes(roleOpt.id);
+                        return (
+                          <button
+                            key={roleOpt.id}
+                            type="button"
+                            onClick={() => onSetDrunkDisguise(roleOpt.id)}
+                            className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${
+                              chosen
+                                ? 'bg-amber-500 text-black border-amber-300 font-bold shadow'
+                                : inBag
+                                ? 'bg-black/25 border-white/10 text-stone-400 hover:border-amber-400/40'
+                                : 'bg-black/45 border-white/15 text-stone-100 hover:border-amber-400/50'
+                            }`}
+                          >
+                            <img
+                              src={getRoleIcon(roleOpt)}
+                              alt=""
+                              className="w-4 h-4 object-contain"
+                            />
+                            <span>{roleOpt.name}</span>
+                            {inBag && (
+                              <span
+                                className={`text-[9px] px-1 rounded ${
+                                  chosen
+                                    ? 'bg-black/20 text-black'
+                                    : 'bg-white/10 text-amber-300/90'
+                                }`}
+                              >
+                                en jeu
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -634,7 +727,7 @@ export const StorytellerSetupTab: React.FC<StorytellerSetupTabProps> = ({
                 ? 'Ajoutez au moins 2 joueurs (5+ recommandés pour Trouble Brewing) pour distribuer.'
                 : selectedCount !== nonTravellerCount
                 ? `Sélectionnez exactement ${nonTravellerCount} rôles (actuellement ${selectedCount}).`
-                : 'Choisissez le faux Villageois que croira être l’Ivrogne.'}
+                : 'Choisissez le faux rôle que croira être l’Ivrogne.'}
             </p>
           )}
 

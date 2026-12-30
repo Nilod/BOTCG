@@ -483,15 +483,17 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
         ? prev.selectedRoleIds.filter((id) => id !== roleId)
         : [...prev.selectedRoleIds, roleId];
 
-      // Si le rôle ajouté était choisi comme déguisement d'Ivrogne ou bluff du Démon, le retirer de ces listes
-      const nextDrunkDisguise =
-        nextSelected.includes(prev.drunkDisguiseRoleId ?? '') || !nextSelected.includes('drunk')
-          ? nextSelected.includes('drunk')
-            ? scenario.roles.find(
-                (r) => r.team === 'townsfolk' && !nextSelected.includes(r.id)
-              )?.id ?? null
-            : null
-          : prev.drunkDisguiseRoleId;
+      // L'Ivrogne peut avoir N'IMPORTE QUEL rôle comme faux rôle (sauf 'drunk').
+      // On ne réinitialise le déguisement que si 'drunk' est retiré du sac, ou s'il n'était pas encore défini.
+      const nextDrunkDisguise = !nextSelected.includes('drunk')
+        ? null
+        : prev.drunkDisguiseRoleId && prev.drunkDisguiseRoleId !== 'drunk'
+        ? prev.drunkDisguiseRoleId
+        : scenario.roles.find(
+            (r) => r.team === 'townsfolk' && !nextSelected.includes(r.id)
+          )?.id ??
+          scenario.roles.find((r) => r.id !== 'drunk')?.id ??
+          null;
 
       const nextBluffs = prev.demonBluffRoleIds.filter(
         (id) => !nextSelected.includes(id) && id !== nextDrunkDisguise
@@ -667,6 +669,7 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
       dayNumber: 1,
       completedNightSteps: [],
       pendingNightDeathIds: [],
+      impNightVictimId: null,
       dayTrack: createEmptyDayTrack(),
       publicLog: appendLog(prev.publicLog, {
         dayNumber: 1,
@@ -691,10 +694,12 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
               deadNames.length > 1 ? 'sont morts' : 'est mort(e)'
             } cette nuit.`;
 
-      // À l'aube, retirer le jeton EN SÉCURITÉ du Moine
+      // À l'aube, retirer le jeton EN SÉCURITÉ du Moine ainsi que le jeton MORT AUJOURD'HUI de la veille
       const cleanedPlayers = prev.players.map((p) => ({
         ...p,
-        reminders: p.reminders.filter((r) => r.sourceRoleId !== 'monk'),
+        reminders: p.reminders.filter(
+          (r) => r.sourceRoleId !== 'monk' && r.sourceRoleId !== 'undertaker'
+        ),
       }));
 
       return {
@@ -702,6 +707,7 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
         phase: 'day',
         players: cleanedPlayers,
         pendingNightDeathIds: [],
+        impNightVictimId: null,
         dayTrack: createEmptyDayTrack(),
         publicLog: appendLog(prev.publicLog, {
           dayNumber: prev.dayNumber,
@@ -720,7 +726,9 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
       // Au crépuscule, l'empoisonnement de la veille prend fin (almanach p. 16)
       const cleanedPlayers = prev.players.map((p) => ({
         ...p,
-        reminders: p.reminders.filter((r) => r.sourceRoleId !== 'poisoner'),
+        reminders: p.reminders.filter(
+          (r) => r.sourceRoleId !== 'poisoner' && !(r.sourceRoleId === 'imp' && r.label === 'Mort')
+        ),
       }));
 
       return {
@@ -730,6 +738,7 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
         players: cleanedPlayers,
         completedNightSteps: [],
         pendingNightDeathIds: [],
+        impNightVictimId: null,
         publicLog: appendLog(prev.publicLog, {
           dayNumber: nextDayNum,
           phase: 'otherNight',
@@ -739,6 +748,101 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
       };
     });
     setActiveTab('night');
+  };
+
+  /**
+   * Gère la cible unique nocturne du Diablotin :
+   * - cliquer sur une nouvelle cible annule automatiquement l'éventuelle cible précédente (missclick)
+   * - passer `null` décoche et ressuscite la cible actuelle du Diablotin
+   */
+  const handleSelectImpNightVictim = (victimId: string | null) => {
+    setState((prev) => {
+      const prevVictimId = prev.impNightVictimId ?? null;
+      if (prevVictimId === victimId) return prev;
+
+      let nextPending = prev.pendingNightDeathIds.filter((id) => id !== prevVictimId);
+      if (victimId && !nextPending.includes(victimId)) {
+        nextPending = [...nextPending, victimId];
+      }
+
+      const nextPlayers = prev.players.map((p) => {
+        // Nettoyer la victime précédente du Diablotin (si elle change ou est décochée)
+        let reminders = p.reminders.filter(
+          (r) => !(r.sourceRoleId === 'imp' && r.label === 'Mort')
+        );
+        let alive = p.alive;
+        let ghostVoteAvailable = p.ghostVoteAvailable;
+
+        if (p.id === prevVictimId) {
+          alive = true;
+          ghostVoteAvailable = true;
+        }
+
+        if (victimId && p.id === victimId) {
+          alive = false;
+          ghostVoteAvailable = true;
+          reminders = [
+            ...reminders,
+            {
+              id: uid('rem'),
+              sourceRoleId: 'imp',
+              label: 'Mort',
+              kind: 'dead' as const,
+            },
+          ];
+        }
+
+        return {
+          ...p,
+          alive,
+          ghostVoteAvailable,
+          reminders,
+        };
+      });
+
+      return {
+        ...prev,
+        players: nextPlayers,
+        pendingNightDeathIds: nextPending,
+        impNightVictimId: victimId,
+      };
+    });
+  };
+
+  /**
+   * Permet de renseigner ou corriger silencieusement depuis la Feuille de Nuit
+   * quel joueur a été exécuté durant la journée écoulée (pour le Fossoyeur).
+   */
+  const handleSetExecutedTodaySilent = (playerId: string | null) => {
+    setState((prev) => {
+      const updatedPlayers = prev.players.map((p) => {
+        const filteredRem = p.reminders.filter((r) => r.sourceRoleId !== 'undertaker');
+        if (playerId && p.id === playerId) {
+          return {
+            ...p,
+            reminders: [
+              ...filteredRem,
+              {
+                id: uid('rem'),
+                sourceRoleId: 'undertaker',
+                label: 'Mort aujourd’hui',
+                kind: 'dead' as const,
+              },
+            ],
+          };
+        }
+        return { ...p, reminders: filteredRem };
+      });
+
+      return {
+        ...prev,
+        players: updatedPlayers,
+        dayTrack: {
+          ...prev.dayTrack,
+          executedTodayPlayerId: playerId,
+        },
+      };
+    });
   };
 
   const handleSetAliveState = (
@@ -753,9 +857,20 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
         return {
           ...prev,
           players: prev.players.map((p) =>
-            p.id === playerId ? { ...p, alive: true, ghostVoteAvailable: true } : p
+            p.id === playerId
+              ? {
+                  ...p,
+                  alive: true,
+                  ghostVoteAvailable: true,
+                  reminders: p.reminders.filter(
+                    (r) => !(r.sourceRoleId === 'imp' && r.label === 'Mort')
+                  ),
+                }
+              : p
           ),
           pendingNightDeathIds: prev.pendingNightDeathIds.filter((id) => id !== playerId),
+          impNightVictimId:
+            prev.impNightVictimId === playerId ? null : prev.impNightVictimId,
         };
       }
 
@@ -883,6 +998,16 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
           ? { ...p, reminders: p.reminders.filter((r) => r.id !== reminderId) }
           : p
       ),
+    }));
+  };
+
+  const handleClearRoleReminders = (sourceRoleId: string) => {
+    setState((prev) => ({
+      ...prev,
+      players: prev.players.map((p) => ({
+        ...p,
+        reminders: p.reminders.filter((r) => r.sourceRoleId !== sourceRoleId),
+      })),
     }));
   };
 
@@ -1091,14 +1216,16 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
       rolesDistributed: false,
       completedNightSteps: [],
       pendingNightDeathIds: [],
+      impNightVictimId: null,
       dayTrack: createEmptyDayTrack(),
       playerNightCards: {},
       winner: null,
       players: prev.players
-        .filter((p) => !p.isTraveller)
+        .filter((p) => !(p.isTraveller && p.isLocalOnly))
         .map((p, idx) => ({
           ...p,
           seatIndex: idx,
+          isTraveller: false,
           trueRoleId: null,
           perceivedRoleId: null,
           alignment: 'good',
@@ -1110,7 +1237,7 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
       publicLog: appendLog(prev.publicLog, {
         dayNumber: 0,
         phase: 'lobby',
-        text: 'Nouvelle manche préparée par le Conteur.',
+        text: 'Partie réinitialisée par le Conteur : les rôles et l’état de la manche ont été retirés.',
         type: 'phase',
       }),
     }));
@@ -1204,6 +1331,7 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
             onAutoPickBluffs={handleAutoPickBluffs}
             onDistributeRoles={handleDistributeRoles}
             onStartFirstNight={handleStartFirstNight}
+            onResetGame={handleResetToLobby}
           />
         )}
 
@@ -1244,7 +1372,9 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
                 uniquePerGame: true,
               })
             }
-            onKillPlayerAtNight={(pid) => handleSetAliveState(pid, 'kill_night')}
+            onClearRoleReminders={handleClearRoleReminders}
+            onSelectImpNightVictim={handleSelectImpNightVictim}
+            onSetExecutedToday={handleSetExecutedTodaySilent}
             onShowFullscreenCard={(card) => setFullscreenCard(card)}
             onSendNightCard={handleSendNightCard}
             onOpenCustomInfoForPlayer={(pid, title) =>

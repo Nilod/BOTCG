@@ -22,7 +22,7 @@ export interface PlayerSeat {
   trueRoleId: string | null;
   /**
    * Rôle que le joueur CROIT être (envoyé sur son téléphone).
-   * Identique à trueRoleId sauf pour des rôles comme l'Ivrogne (qui reçoit un Villageois).
+   * Identique à trueRoleId sauf pour des rôles comme l'Ivrogne (qui reçoit un faux rôle choisi par le Conteur).
    */
   perceivedRoleId: string | null;
   alignment: Alignment;
@@ -66,6 +66,10 @@ export interface NightInfoCardPayload {
     roleId: string | null;
     alive: boolean;
     reminders: string[];
+    reminderTokens?: Array<{
+      sourceRoleId: string;
+      label: string;
+    }>;
   }>;
 }
 
@@ -108,7 +112,7 @@ export interface HostGameState {
   players: PlayerSeat[];
   /** Rôles sélectionnés par le Conteur pour le sac */
   selectedRoleIds: string[];
-  /** Faux rôle de Villageois vu par l'Ivrogne si 'drunk' est sélectionné */
+  /** Faux rôle vu par l'Ivrogne si 'drunk' est sélectionné (n'importe quel rôle autorisé) */
   drunkDisguiseRoleId: string | null;
   /** Les 3 rôles bons hors-jeu choisis comme bluffs pour le Démon */
   demonBluffRoleIds: string[];
@@ -118,6 +122,8 @@ export interface HostGameState {
   completedNightSteps: string[];
   /** Joueurs tués pendant la nuit en cours (pour l'annonce de l'Aube) */
   pendingNightDeathIds: string[];
+  /** Victime unique actuelle du Diablotin pour cette nuit (permet de décocher ou changer en cas de missclick) */
+  impNightVictimId?: string | null;
   /** Suivi des nominations et votes de la journée en cours */
   dayTrack: DayExecutionTrack;
   /** Journal public visible sur la Place du Village */
