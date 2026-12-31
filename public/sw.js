@@ -1,4 +1,4 @@
-const CACHE_NAME = 'botc-grimoire-v1.4.1';
+const CACHE_NAME = 'botc-grimoire-v1.5.0';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

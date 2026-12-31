@@ -1,10 +1,12 @@
 import {
   ChatMessage,
   DayExecutionTrack,
+  DayTimerState,
   HostGameState,
   NightInfoCardPayload,
   PlayerSeat,
   PlayerSyncedView,
+  PublicDayTimerView,
   PublicLogEntry,
   ReminderTokenInstance,
 } from '../types/game';
@@ -31,6 +33,28 @@ export function generateRoomCode(length = 5): string {
 
 export function uid(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export const DEFAULT_DAY_TIMER_SECONDS = 300; // 5 minutes par défaut
+
+export function createDefaultDayTimer(
+  durationSeconds = DEFAULT_DAY_TIMER_SECONDS,
+  visibleToPlayers = true
+): DayTimerState {
+  return {
+    durationSeconds,
+    status: 'stopped',
+    remainingMs: durationSeconds * 1000,
+    endsAtHostMs: null,
+    visibleToPlayers,
+  };
+}
+
+export function formatTimerMmSs(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
 export function createEmptyDayTrack(): DayExecutionTrack {
@@ -63,6 +87,7 @@ export function createInitialHostState(
     pendingNightDeathIds: [],
     impNightVictimId: null,
     dayTrack: createEmptyDayTrack(),
+    dayTimer: createDefaultDayTimer(),
     publicLog: [
       {
         id: uid('log'),
@@ -133,6 +158,20 @@ export function buildPlayerSyncedView(
   const isDemonPerspective =
     host.rolesDistributed && perceivedRole?.team === 'demon';
 
+  let publicDayTimer: PublicDayTimerView | undefined;
+  const hostTimer = host.dayTimer;
+  if (hostTimer && hostTimer.visibleToPlayers && hostTimer.status !== 'stopped') {
+    const computedRemainingMs =
+      hostTimer.status === 'running' && hostTimer.endsAtHostMs !== null
+        ? Math.max(0, hostTimer.endsAtHostMs - Date.now())
+        : Math.max(0, hostTimer.remainingMs);
+    publicDayTimer = {
+      durationSeconds: hostTimer.durationSeconds,
+      status: hostTimer.status,
+      remainingMs: computedRemainingMs,
+    };
+  }
+
   const view: PlayerSyncedView = {
     hostVersion: APP_VERSION,
     roomCode: host.roomCode,
@@ -155,6 +194,7 @@ export function buildPlayerSyncedView(
     },
     seats,
     rolesDistributed: host.rolesDistributed,
+    dayTimer: publicDayTimer,
     dayTrack: host.dayTrack,
     publicLog: host.publicLog.slice(-40),
     messages: myMessages,

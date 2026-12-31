@@ -94,6 +94,28 @@ export interface DayExecutionTrack {
   activeNomination: NominationState | null;
 }
 
+/** État du minuteur de journée piloté par le Conteur depuis le Grimoire */
+export interface DayTimerState {
+  /** Durée de référence en secondes (ex: 300 pour 5 min) */
+  durationSeconds: number;
+  /** Statut actuel du minuteur */
+  status: 'stopped' | 'running' | 'paused';
+  /** Temps restant en millisecondes (utilisé à l'arrêt ou en pause) */
+  remainingMs: number;
+  /** Horodatage local de l'hôte (Date.now()) auquel le minuteur atteindra 0 quand status === 'running' */
+  endsAtHostMs: number | null;
+  /** Afficher ou masquer le minuteur sur les téléphones des joueurs */
+  visibleToPlayers: boolean;
+}
+
+/** Vue synchronisée du minuteur transmise aux joueurs (uniquement si visibleToPlayers && status !== 'stopped') */
+export interface PublicDayTimerView {
+  durationSeconds: number;
+  status: 'running' | 'paused';
+  /** Temps restant exact en ms calculé par l'hôte à l'instant de l'envoi (insensible au décalage d'horloge entre téléphones) */
+  remainingMs: number;
+}
+
 export interface PublicLogEntry {
   id: string;
   timestamp: number;
@@ -126,6 +148,8 @@ export interface HostGameState {
   impNightVictimId?: string | null;
   /** Suivi des nominations et votes de la journée en cours */
   dayTrack: DayExecutionTrack;
+  /** Minuteur de journée contrôlé par le Conteur */
+  dayTimer?: DayTimerState;
   /** Journal public visible sur la Place du Village */
   publicLog: PublicLogEntry[];
   /** Tous les messages privés (groupés par joueur) + annonces */
@@ -175,6 +199,8 @@ export interface PlayerSyncedView {
   };
   seats: PublicPlayerSeat[];
   rolesDistributed: boolean;
+  /** Minuteur public envoyé aux joueurs uniquement lorsque le Conteur l'active et choisit de l'afficher */
+  dayTimer?: PublicDayTimerView;
   dayTrack: {
     nominatorsUsed: string[];
     nomineesUsed: string[];

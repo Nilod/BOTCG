@@ -1,19 +1,31 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   CircleDot,
   Crown,
   Eye,
+  EyeOff,
   Gavel,
   LayoutList,
   Moon,
+  Pause,
+  Play,
+  RotateCcw,
   Sparkles,
+  Square,
   Sun,
+  Timer,
   Trophy,
 } from 'lucide-react';
 import { HostGameState, PlayerSeat } from '../../types/game';
 import { ScenarioDefinition } from '../../types/scenario';
 import { getRoleIcon, getScenarioRolesMap } from '../../scenarios/registry';
-import { computeGrimoireInsights } from '../../state/gameEngine';
+import {
+  computeGrimoireInsights,
+  createDefaultDayTimer,
+  formatTimerMmSs,
+} from '../../state/gameEngine';
 import { RoleToken } from '../shared/RoleToken';
 
 interface GrimoireCircleViewProps {
@@ -27,7 +39,15 @@ interface GrimoireCircleViewProps {
   onOpenNominationModal: () => void;
   onOpenInfoComposer: () => void;
   onOpenVictoryModal: () => void;
+  onTimerStartOrResume: () => void;
+  onTimerPause: () => void;
+  onTimerStop: () => void;
+  onTimerSetDuration: (seconds: number) => void;
+  onTimerAdjustSeconds: (deltaSeconds: number) => void;
+  onTimerToggleVisibility: () => void;
 }
+
+const TIMER_PRESETS_MINUTES = [1, 2, 3, 5, 7, 10, 15];
 
 export const GrimoireCircleView: React.FC<GrimoireCircleViewProps> = ({
   state,
@@ -40,8 +60,67 @@ export const GrimoireCircleView: React.FC<GrimoireCircleViewProps> = ({
   onOpenNominationModal,
   onOpenInfoComposer,
   onOpenVictoryModal,
+  onTimerStartOrResume,
+  onTimerPause,
+  onTimerStop,
+  onTimerSetDuration,
+  onTimerAdjustSeconds,
+  onTimerToggleVisibility,
 }) => {
   const [viewMode, setViewMode] = useState<'circle' | 'list'>('circle');
+  const [showTimerSettings, setShowTimerSettings] = useState(false);
+  const [customMinutesInput, setCustomMinutesInput] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const dayTimer = state.dayTimer ?? createDefaultDayTimer();
+  const vibratedOnZeroRef = useRef(false);
+
+  useEffect(() => {
+    if (dayTimer.status !== 'running') {
+      vibratedOnZeroRef.current = false;
+      return;
+    }
+    setNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 250);
+    return () => window.clearInterval(interval);
+  }, [dayTimer.status, dayTimer.endsAtHostMs]);
+
+  const timerDisplayMs =
+    dayTimer.status === 'running' && dayTimer.endsAtHostMs !== null
+      ? Math.max(0, dayTimer.endsAtHostMs - nowMs)
+      : Math.max(0, dayTimer.remainingMs);
+
+  const timerExpired = dayTimer.status === 'running' && timerDisplayMs === 0;
+  const timerLow =
+    dayTimer.status === 'running' && timerDisplayMs > 0 && timerDisplayMs <= 60_000;
+  const timerTotalMs = Math.max(1000, dayTimer.durationSeconds * 1000);
+  const timerProgressPct = Math.max(
+    0,
+    Math.min(100, (timerDisplayMs / timerTotalMs) * 100)
+  );
+
+  useEffect(() => {
+    if (timerExpired && !vibratedOnZeroRef.current) {
+      vibratedOnZeroRef.current = true;
+      try {
+        navigator.vibrate?.([200, 100, 200]);
+      } catch {
+        // non critique
+      }
+    } else if (!timerExpired) {
+      vibratedOnZeroRef.current = false;
+    }
+  }, [timerExpired]);
+
+  const handleApplyCustomMinutes = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseFloat(customMinutesInput.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    onTimerSetDuration(Math.round(parsed * 60));
+    setCustomMinutesInput('');
+  };
   const rolesMap = getScenarioRolesMap(scenario);
   const insights = computeGrimoireInsights(state);
   const players = insights.ordered;
@@ -120,6 +199,279 @@ export const GrimoireCircleView: React.FC<GrimoireCircleViewProps> = ({
             )}
           </button>
         </div>
+      </div>
+
+      {/* Minuteur de journée (contrôlable à tout moment + bouton de visibilité sur les téléphones joueurs) */}
+      <div
+        className={`rounded-2xl border p-3 space-y-2.5 transition ${
+          timerExpired
+            ? 'bg-red-950/75 border-red-400 shadow-lg'
+            : timerLow
+            ? 'bg-amber-950/55 border-amber-400/70'
+            : dayTimer.status === 'running'
+            ? 'bg-[#1b1330] border-indigo-400/50'
+            : dayTimer.status === 'paused'
+            ? 'bg-[#1a1428] border-amber-500/45'
+            : 'bg-[#181126] border-white/10'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Affichage MM:SS + bouton réglage durée */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowTimerSettings((v) => !v)}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/40 hover:bg-black/55 border border-white/10 transition"
+              title="Modifier la durée du minuteur"
+            >
+              <Timer
+                className={`w-4 h-4 shrink-0 ${
+                  timerExpired
+                    ? 'text-red-300 animate-bounce'
+                    : timerLow
+                    ? 'text-amber-300'
+                    : dayTimer.status === 'running'
+                    ? 'text-emerald-300'
+                    : 'text-stone-300'
+                }`}
+              />
+              <span
+                className={`font-mono text-lg font-black tracking-wider ${
+                  timerExpired
+                    ? 'text-red-200 animate-pulse'
+                    : timerLow
+                    ? 'text-amber-200'
+                    : 'text-stone-100'
+                }`}
+              >
+                {formatTimerMmSs(timerDisplayMs)}
+              </span>
+              {showTimerSettings ? (
+                <ChevronUp className="w-3.5 h-3.5 text-stone-400" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-stone-400" />
+              )}
+            </button>
+
+            <div className="text-[11px] leading-tight">
+              <div className="font-bold text-stone-200">
+                {timerExpired
+                  ? 'Temps écoulé !'
+                  : dayTimer.status === 'running'
+                  ? 'En cours'
+                  : dayTimer.status === 'paused'
+                  ? 'En pause'
+                  : 'Minuteur'}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTimerSettings((v) => !v)}
+                className="text-[10px] text-amber-300/90 hover:underline"
+              >
+                {showTimerSettings ? 'Masquer durées' : 'Changer durée'}
+              </button>
+            </div>
+          </div>
+
+          {/* Boutons d'action : Lancer / Pause / Arrêter + Visibilité Joueurs */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {dayTimer.status === 'stopped' && (
+              <button
+                type="button"
+                onClick={onTimerStartOrResume}
+                className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs flex items-center gap-1 shadow"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                Lancer
+              </button>
+            )}
+
+            {dayTimer.status === 'running' && !timerExpired && (
+              <button
+                type="button"
+                onClick={onTimerPause}
+                className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-xs flex items-center gap-1 shadow"
+              >
+                <Pause className="w-3.5 h-3.5 fill-current" />
+                Pause
+              </button>
+            )}
+
+            {dayTimer.status === 'paused' && (
+              <button
+                type="button"
+                onClick={onTimerStartOrResume}
+                className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs flex items-center gap-1 shadow"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                Reprendre
+              </button>
+            )}
+
+            {timerExpired && (
+              <button
+                type="button"
+                onClick={onTimerStartOrResume}
+                className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-xs flex items-center gap-1 shadow"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Relancer
+              </button>
+            )}
+
+            {dayTimer.status !== 'stopped' && (
+              <button
+                type="button"
+                onClick={onTimerStop}
+                className="px-2.5 py-1.5 rounded-xl bg-red-950/90 hover:bg-red-900 border border-red-400/50 text-red-100 font-bold text-xs flex items-center gap-1"
+                title="Arrêter et réinitialiser le minuteur"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                Arrêter
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onTimerToggleVisibility}
+              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 transition ${
+                dayTimer.visibleToPlayers
+                  ? 'bg-sky-950/85 hover:bg-sky-900 border-sky-400/60 text-sky-200'
+                  : 'bg-zinc-900/80 hover:bg-zinc-800 border-white/15 text-stone-400'
+              }`}
+              title={
+                dayTimer.visibleToPlayers
+                  ? 'Le minuteur est affiché sur le téléphone des joueurs (cliquer pour masquer)'
+                  : 'Le minuteur est masqué chez les joueurs (cliquer pour afficher)'
+              }
+            >
+              {dayTimer.visibleToPlayers ? (
+                <>
+                  <Eye className="w-3.5 h-3.5 text-sky-300" />
+                  <span>Joueurs : Oui</span>
+                </>
+              ) : (
+                <>
+                  <EyeOff className="w-3.5 h-3.5 text-stone-400" />
+                  <span>Joueurs : Non</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Barre de progression visuelle quand le minuteur est lancé ou en pause */}
+        {dayTimer.status !== 'stopped' && (
+          <div className="space-y-1.5">
+            <div className="h-1.5 w-full rounded-full bg-black/50 overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  timerExpired
+                    ? 'bg-red-500'
+                    : timerLow
+                    ? 'bg-amber-400'
+                    : dayTimer.status === 'paused'
+                    ? 'bg-amber-500/70'
+                    : 'bg-emerald-400'
+                }`}
+                style={{ width: `${timerProgressPct}%` }}
+              />
+            </div>
+
+            {/* Ajustements rapides en direct (-1m / -30s / +30s / +1m) */}
+            {!showTimerSettings && (
+              <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                <span className="text-stone-400">Ajuster en direct :</span>
+                <div className="flex items-center gap-1">
+                  {[
+                    { label: '-1m', delta: -60 },
+                    { label: '-30s', delta: -30 },
+                    { label: '+30s', delta: 30 },
+                    { label: '+1m', delta: 60 },
+                  ].map((btn) => (
+                    <button
+                      key={btn.label}
+                      type="button"
+                      onClick={() => onTimerAdjustSeconds(btn.delta)}
+                      className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/15 text-stone-200 font-bold"
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tiroir de choix et personnalisation de la durée */}
+        {showTimerSettings && (
+          <div className="pt-2 border-t border-white/10 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-stone-400 font-semibold mr-1">
+                Durées rapides :
+              </span>
+              {TIMER_PRESETS_MINUTES.map((mins) => {
+                const secs = mins * 60;
+                const isCurrent =
+                  dayTimer.durationSeconds === secs && dayTimer.status === 'stopped';
+                return (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => onTimerSetDuration(secs)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+                      isCurrent
+                        ? 'bg-amber-500 text-black border-amber-300'
+                        : 'bg-black/40 hover:bg-white/10 border-white/10 text-stone-200'
+                    }`}
+                  >
+                    {mins} min
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                {[
+                  { label: '-1m', delta: -60 },
+                  { label: '-30s', delta: -30 },
+                  { label: '+30s', delta: 30 },
+                  { label: '+1m', delta: 60 },
+                ].map((btn) => (
+                  <button
+                    key={btn.label}
+                    type="button"
+                    onClick={() => onTimerAdjustSeconds(btn.delta)}
+                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-bold text-stone-200"
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+
+              <form onSubmit={handleApplyCustomMinutes} className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min="0.25"
+                  max="60"
+                  step="0.5"
+                  value={customMinutesInput}
+                  onChange={(e) => setCustomMinutesInput(e.target.value)}
+                  placeholder="Min. perso…"
+                  className="w-24 px-2.5 py-1 rounded-lg bg-black/50 border border-white/15 text-[11px] text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="submit"
+                  className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-[11px] font-extrabold"
+                >
+                  OK
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Alertes intelligentes du Conteur (Femme écarlate, Maire, Sur la sellette, Victoire 2 survivants) */}

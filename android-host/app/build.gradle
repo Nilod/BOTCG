@@ -10,8 +10,8 @@ android {
         applicationId "com.grimoire.clocktower.host"
         minSdk 26
         targetSdk 34
-        versionCode 10401
-        versionName "1.4.1"
+        versionCode 10500
+        versionName "1.5.0"
     }
 
     buildTypes {
@@ -35,8 +35,8 @@ android {
     }
 }
 
-tasks.register('syncWebDist', Copy) {
-    description = 'Copie le build statique dist/ de la PWA dans les assets Android'
+tasks.register('syncWebDist', Sync) {
+    description = 'Synchronise proprement le build statique dist/ de la PWA dans les assets Android'
     from('../../dist')
     into('src/main/assets/web')
 }

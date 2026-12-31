@@ -24,6 +24,7 @@ import {
   classifyReminderKind,
   computeGrimoireInsights,
   createChatMessage,
+  createDefaultDayTimer,
   createEmptyDayTrack,
   generateBalancedRoleSelection,
   generateRoomCode,
@@ -663,21 +664,28 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
   };
 
   const handleStartFirstNight = () => {
-    setState((prev) => ({
-      ...prev,
-      phase: 'firstNight',
-      dayNumber: 1,
-      completedNightSteps: [],
-      pendingNightDeathIds: [],
-      impNightVictimId: null,
-      dayTrack: createEmptyDayTrack(),
-      publicLog: appendLog(prev.publicLog, {
-        dayNumber: 1,
+    setState((prev) => {
+      const prevTimer = prev.dayTimer ?? createDefaultDayTimer();
+      return {
+        ...prev,
         phase: 'firstNight',
-        text: 'La Première Nuit tombe sur Ravenswood Bluff. Tous les joueurs ferment les yeux.',
-        type: 'phase',
-      }),
-    }));
+        dayNumber: 1,
+        completedNightSteps: [],
+        pendingNightDeathIds: [],
+        impNightVictimId: null,
+        dayTrack: createEmptyDayTrack(),
+        dayTimer: createDefaultDayTimer(
+          prevTimer.durationSeconds,
+          prevTimer.visibleToPlayers
+        ),
+        publicLog: appendLog(prev.publicLog, {
+          dayNumber: 1,
+          phase: 'firstNight',
+          text: 'La Première Nuit tombe sur Ravenswood Bluff. Tous les joueurs ferment les yeux.',
+          type: 'phase',
+        }),
+      };
+    });
     setActiveTab('night');
   };
 
@@ -723,6 +731,7 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
   const handleStartNextNight = () => {
     setState((prev) => {
       const nextDayNum = prev.dayNumber + 1;
+      const prevTimer = prev.dayTimer ?? createDefaultDayTimer();
       // Au crépuscule, l'empoisonnement de la veille prend fin (almanach p. 16)
       const cleanedPlayers = prev.players.map((p) => ({
         ...p,
@@ -739,6 +748,10 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
         completedNightSteps: [],
         pendingNightDeathIds: [],
         impNightVictimId: null,
+        dayTimer: createDefaultDayTimer(
+          prevTimer.durationSeconds,
+          prevTimer.visibleToPlayers
+        ),
         publicLog: appendLog(prev.publicLog, {
           dayNumber: nextDayNum,
           phase: 'otherNight',
@@ -748,6 +761,155 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
       };
     });
     setActiveTab('night');
+  };
+
+  // ==================== CONTRÔLES DU MINUTEUR DE JOURNÉE ====================
+
+  const handleTimerStartOrResume = () => {
+    setState((prev) => {
+      const now = Date.now();
+      const cur = prev.dayTimer ?? createDefaultDayTimer();
+      if (cur.status === 'paused' && cur.remainingMs > 0) {
+        return {
+          ...prev,
+          dayTimer: {
+            ...cur,
+            status: 'running',
+            endsAtHostMs: now + cur.remainingMs,
+          },
+        };
+      }
+      const fullMs = cur.durationSeconds * 1000;
+      return {
+        ...prev,
+        dayTimer: {
+          ...cur,
+          status: 'running',
+          remainingMs: fullMs,
+          endsAtHostMs: now + fullMs,
+        },
+      };
+    });
+  };
+
+  const handleTimerPause = () => {
+    setState((prev) => {
+      const now = Date.now();
+      const cur = prev.dayTimer ?? createDefaultDayTimer();
+      if (cur.status !== 'running') return prev;
+      const rem = Math.max(0, (cur.endsAtHostMs ?? now) - now);
+      return {
+        ...prev,
+        dayTimer: {
+          ...cur,
+          status: 'paused',
+          remainingMs: rem,
+          endsAtHostMs: null,
+        },
+      };
+    });
+  };
+
+  const handleTimerStop = () => {
+    setState((prev) => {
+      const cur = prev.dayTimer ?? createDefaultDayTimer();
+      return {
+        ...prev,
+        dayTimer: {
+          ...cur,
+          status: 'stopped',
+          remainingMs: cur.durationSeconds * 1000,
+          endsAtHostMs: null,
+        },
+      };
+    });
+  };
+
+  const handleTimerSetDuration = (newDurationSeconds: number) => {
+    const clamped = Math.max(15, Math.min(3600, Math.round(newDurationSeconds)));
+    setState((prev) => {
+      const now = Date.now();
+      const cur = prev.dayTimer ?? createDefaultDayTimer();
+      const nextMs = clamped * 1000;
+      if (cur.status === 'running') {
+        return {
+          ...prev,
+          dayTimer: {
+            ...cur,
+            durationSeconds: clamped,
+            remainingMs: nextMs,
+            endsAtHostMs: now + nextMs,
+          },
+        };
+      }
+      return {
+        ...prev,
+        dayTimer: {
+          ...cur,
+          durationSeconds: clamped,
+          remainingMs: nextMs,
+          endsAtHostMs: null,
+        },
+      };
+    });
+  };
+
+  const handleTimerAdjustSeconds = (deltaSeconds: number) => {
+    setState((prev) => {
+      const now = Date.now();
+      const cur = prev.dayTimer ?? createDefaultDayTimer();
+      if (cur.status === 'stopped') {
+        const nextDur = Math.max(15, Math.min(3600, cur.durationSeconds + deltaSeconds));
+        return {
+          ...prev,
+          dayTimer: {
+            ...cur,
+            durationSeconds: nextDur,
+            remainingMs: nextDur * 1000,
+            endsAtHostMs: null,
+          },
+        };
+      }
+      if (cur.status === 'running') {
+        const curRem = Math.max(0, (cur.endsAtHostMs ?? now) - now);
+        const nextRem = Math.max(0, Math.min(3600 * 1000, curRem + deltaSeconds * 1000));
+        const nextDur = Math.max(cur.durationSeconds, Math.ceil(nextRem / 1000));
+        return {
+          ...prev,
+          dayTimer: {
+            ...cur,
+            durationSeconds: nextDur,
+            remainingMs: nextRem,
+            endsAtHostMs: now + nextRem,
+          },
+        };
+      }
+      // status === 'paused'
+      const nextRem = Math.max(0, Math.min(3600 * 1000, cur.remainingMs + deltaSeconds * 1000));
+      const nextDur = Math.max(cur.durationSeconds, Math.ceil(nextRem / 1000));
+      return {
+        ...prev,
+        dayTimer: {
+          ...cur,
+          durationSeconds: nextDur,
+          remainingMs: nextRem,
+          endsAtHostMs: null,
+        },
+      };
+    });
+  };
+
+  const handleTimerToggleVisibility = () => {
+    setState((prev) => {
+      const cur = prev.dayTimer ?? createDefaultDayTimer();
+      return {
+        ...prev,
+        dayTimer: {
+          ...cur,
+          visibleToPlayers: !cur.visibleToPlayers,
+        },
+      };
+    });
   };
 
   /**
@@ -1193,54 +1355,68 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
   };
 
   const handleDeclareVictory = (team: Alignment, reason: string) => {
-    setState((prev) => ({
-      ...prev,
-      phase: 'ended',
-      winner: { team, reason },
-      publicLog: appendLog(prev.publicLog, {
-        dayNumber: prev.dayNumber,
+    setState((prev) => {
+      const prevTimer = prev.dayTimer ?? createDefaultDayTimer();
+      return {
+        ...prev,
         phase: 'ended',
-        text: `FIN DE PARTIE — Victoire de l’équipe du ${
-          team === 'good' ? 'Bien' : 'Mal'
-        } ! (${reason})`,
-        type: 'victory',
-      }),
-    }));
+        winner: { team, reason },
+        dayTimer: createDefaultDayTimer(
+          prevTimer.durationSeconds,
+          prevTimer.visibleToPlayers
+        ),
+        publicLog: appendLog(prev.publicLog, {
+          dayNumber: prev.dayNumber,
+          phase: 'ended',
+          text: `FIN DE PARTIE — Victoire de l’équipe du ${
+            team === 'good' ? 'Bien' : 'Mal'
+          } ! (${reason})`,
+          type: 'victory',
+        }),
+      };
+    });
   };
 
   const handleResetToLobby = () => {
-    setState((prev) => ({
-      ...prev,
-      phase: 'lobby',
-      dayNumber: 0,
-      rolesDistributed: false,
-      completedNightSteps: [],
-      pendingNightDeathIds: [],
-      impNightVictimId: null,
-      dayTrack: createEmptyDayTrack(),
-      playerNightCards: {},
-      winner: null,
-      players: prev.players
-        .filter((p) => !(p.isTraveller && p.isLocalOnly))
-        .map((p, idx) => ({
-          ...p,
-          seatIndex: idx,
-          isTraveller: false,
-          trueRoleId: null,
-          perceivedRoleId: null,
-          alignment: 'good',
-          alive: true,
-          ghostVoteAvailable: true,
-          reminders: [],
-          storytellerNote: '',
-        })),
-      publicLog: appendLog(prev.publicLog, {
-        dayNumber: 0,
+    setState((prev) => {
+      const prevTimer = prev.dayTimer ?? createDefaultDayTimer();
+      return {
+        ...prev,
         phase: 'lobby',
-        text: 'Partie réinitialisée par le Conteur : les rôles et l’état de la manche ont été retirés.',
-        type: 'phase',
-      }),
-    }));
+        dayNumber: 0,
+        rolesDistributed: false,
+        completedNightSteps: [],
+        pendingNightDeathIds: [],
+        impNightVictimId: null,
+        dayTrack: createEmptyDayTrack(),
+        dayTimer: createDefaultDayTimer(
+          prevTimer.durationSeconds,
+          prevTimer.visibleToPlayers
+        ),
+        playerNightCards: {},
+        winner: null,
+        players: prev.players
+          .filter((p) => !(p.isTraveller && p.isLocalOnly))
+          .map((p, idx) => ({
+            ...p,
+            seatIndex: idx,
+            isTraveller: false,
+            trueRoleId: null,
+            perceivedRoleId: null,
+            alignment: 'good',
+            alive: true,
+            ghostVoteAvailable: true,
+            reminders: [],
+            storytellerNote: '',
+          })),
+        publicLog: appendLog(prev.publicLog, {
+          dayNumber: 0,
+          phase: 'lobby',
+          text: 'Partie réinitialisée par le Conteur : les rôles et l’état de la manche ont été retirés.',
+          type: 'phase',
+        }),
+      };
+    });
     setActiveTab('setup');
   };
 
@@ -1349,6 +1525,12 @@ export const StorytellerApp: React.FC<StorytellerAppProps> = ({
               setInfoComposerTarget({ open: true, playerId: null })
             }
             onOpenVictoryModal={() => setShowVictoryModal(true)}
+            onTimerStartOrResume={handleTimerStartOrResume}
+            onTimerPause={handleTimerPause}
+            onTimerStop={handleTimerStop}
+            onTimerSetDuration={handleTimerSetDuration}
+            onTimerAdjustSeconds={handleTimerAdjustSeconds}
+            onTimerToggleVisibility={handleTimerToggleVisibility}
           />
         )}
 

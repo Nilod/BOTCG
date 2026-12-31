@@ -4,12 +4,19 @@ import {
   Compass,
   LogOut,
   MessageSquare,
+  Pause,
   RefreshCw,
   Shield,
+  Timer,
 } from 'lucide-react';
-import { NightInfoCardPayload, PlayerSyncedView } from '../types/game';
+import {
+  NightInfoCardPayload,
+  PlayerSyncedView,
+  PublicDayTimerView,
+} from '../types/game';
 import { DEFAULT_SCENARIO_ID, getScenarioById } from '../scenarios/registry';
 import { ConnectionStatus, PlayerPeerClient } from '../services/peerNetwork';
+import { formatTimerMmSs } from '../state/gameEngine';
 import { APP_VERSION } from '../version';
 import { PlayerRoleTab } from './player/PlayerRoleTab';
 import { PlayerTownSquareTab } from './player/PlayerTownSquareTab';
@@ -26,6 +33,99 @@ interface PlayerAppProps {
   onExitToMenu: () => void;
 }
 
+const PlayerDayTimerBanner: React.FC<{
+  timer: PublicDayTimerView;
+  lastSyncLocalMs: number;
+}> = ({ timer, lastSyncLocalMs }) => {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (timer.status !== 'running') return;
+    setNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 250);
+    return () => window.clearInterval(interval);
+  }, [timer.status, timer.remainingMs, lastSyncLocalMs]);
+
+  const displayMs =
+    timer.status === 'running'
+      ? Math.max(0, timer.remainingMs - Math.max(0, nowMs - lastSyncLocalMs))
+      : Math.max(0, timer.remainingMs);
+
+  const expired = timer.status === 'running' && displayMs === 0;
+  const low = timer.status === 'running' && displayMs > 0 && displayMs <= 60_000;
+  const totalMs = Math.max(1000, timer.durationSeconds * 1000);
+  const progressPct = Math.max(0, Math.min(100, (displayMs / totalMs) * 100));
+
+  return (
+    <div
+      className={`border-b transition ${
+        expired
+          ? 'bg-red-950/95 border-red-500/60 text-red-100'
+          : low
+          ? 'bg-amber-950/90 border-amber-500/50 text-amber-100'
+          : timer.status === 'paused'
+          ? 'bg-[#1a1429] border-amber-500/35 text-amber-200'
+          : 'bg-[#171128] border-indigo-400/35 text-stone-100'
+      }`}
+    >
+      <div className="max-w-xl mx-auto px-3.5 py-1.5 flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-1.5 font-semibold">
+          {timer.status === 'paused' ? (
+            <Pause className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          ) : (
+            <Timer
+              className={`w-3.5 h-3.5 shrink-0 ${
+                expired
+                  ? 'text-red-300 animate-bounce'
+                  : low
+                  ? 'text-amber-300'
+                  : 'text-emerald-300'
+              }`}
+            />
+          )}
+          <span>
+            {expired
+              ? 'Temps de journée écoulé !'
+              : timer.status === 'paused'
+              ? 'Minuteur en pause'
+              : low
+              ? 'Fin de journée proche'
+              : 'Temps de journée'}
+          </span>
+        </div>
+
+        <span
+          className={`font-mono text-sm font-black tracking-wider px-2 py-0.5 rounded-lg bg-black/40 border ${
+            expired
+              ? 'border-red-400 text-red-200 animate-pulse'
+              : low
+              ? 'border-amber-400/70 text-amber-200'
+              : 'border-white/10 text-amber-200'
+          }`}
+        >
+          {formatTimerMmSs(displayMs)}
+        </span>
+      </div>
+      <div className="h-1 w-full bg-black/40">
+        <div
+          className={`h-full transition-all duration-300 ${
+            expired
+              ? 'bg-red-500'
+              : low
+              ? 'bg-amber-400'
+              : timer.status === 'paused'
+              ? 'bg-amber-500/70'
+              : 'bg-emerald-400'
+          }`}
+          style={{ width: `${progressPct}%` }}
+        />
+      </div>
+    </div>
+  );
+};
+
 export const PlayerApp: React.FC<PlayerAppProps> = ({
   roomCode,
   playerId,
@@ -33,12 +133,23 @@ export const PlayerApp: React.FC<PlayerAppProps> = ({
   onExitToMenu,
 }) => {
   const viewCacheKey = `botc_player_view_${roomCode}_${playerId}`;
+  const syncTsCacheKey = `botc_player_syncts_${roomCode}_${playerId}`;
   const [view, setView] = useState<PlayerSyncedView | null>(() => {
     try {
       const raw = sessionStorage.getItem(viewCacheKey) || localStorage.getItem(viewCacheKey);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
+    }
+  });
+  const [lastSyncLocalMs, setLastSyncLocalMs] = useState<number>(() => {
+    try {
+      const raw =
+        sessionStorage.getItem(syncTsCacheKey) || localStorage.getItem(syncTsCacheKey);
+      const parsed = raw ? Number(raw) : NaN;
+      return Number.isFinite(parsed) ? parsed : Date.now();
+    } catch {
+      return Date.now();
     }
   });
   const [activeTab, setActiveTab] = useState<PlayerTab>('role');
@@ -59,11 +170,15 @@ export const PlayerApp: React.FC<PlayerAppProps> = ({
       playerName,
       onMessage: (msg) => {
         if (msg.type === 'STATE_SYNC') {
+          const receivedAt = Date.now();
+          setLastSyncLocalMs(receivedAt);
           setView(msg.state);
           try {
             const serialized = JSON.stringify(msg.state);
             sessionStorage.setItem(viewCacheKey, serialized);
             localStorage.setItem(viewCacheKey, serialized);
+            sessionStorage.setItem(syncTsCacheKey, String(receivedAt));
+            localStorage.setItem(syncTsCacheKey, String(receivedAt));
           } catch {
             // ignore
           }
@@ -83,7 +198,7 @@ export const PlayerApp: React.FC<PlayerAppProps> = ({
       client.destroy();
       clientRef.current = null;
     };
-  }, [roomCode, playerId, playerName, viewCacheKey]);
+  }, [roomCode, playerId, playerName, viewCacheKey, syncTsCacheKey]);
 
   const scenario = useMemo(
     () => getScenarioById(view?.scenarioId ?? DEFAULT_SCENARIO_ID),
@@ -208,6 +323,13 @@ export const PlayerApp: React.FC<PlayerAppProps> = ({
           ⚠️ Version différente du Conteur (vous : v{APP_VERSION}, hôte : v{view.hostVersion}) —
           rafraîchissez la page.
         </div>
+      )}
+
+      {view?.dayTimer && (
+        <PlayerDayTimerBanner
+          timer={view.dayTimer}
+          lastSyncLocalMs={lastSyncLocalMs}
+        />
       )}
 
       {/* Contenu principal */}
